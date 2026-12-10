@@ -475,9 +475,16 @@ function renderContent() {
     renderDashboard(host);
   } else if (state.tab === "radar") {
     const topics = state.issue?.topics || [];
-    host.innerHTML = topics.length
+    const head = `<div class="section-line">
+      <h2>选题雷达</h2>
+      <div class="hint radar-actions">
+        <span>本期 ${topics.length} 篇 · 固定上限 ${state.radarMax || 5} 篇</span>
+        <button id="rebuildRadar" class="write-btn" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : "整期换一批"}</button>
+      </div>
+    </div>`;
+    host.innerHTML = head + (topics.length
       ? topics.map((t, i) => topicCard(t, i)).join("")
-      : emptyState("还没有选题", "先扫描，或在候选池勾选选题；每天 08:10 也会自动写一篇。");
+      : emptyState("还没有选题", "先扫描；每天 08:10 自动写一篇，或点「整期换一批」。"));
   } else if (state.tab === "candidates") {
     renderCandidates(host);
   } else if (state.tab === "prompt") {
@@ -711,6 +718,59 @@ function renderCandidates(host) {
       setTimeout(() => card.classList.remove("focus-flash"), 1800);
     }
   }
+}
+
+async function startRebuild(btn) {
+  if (!window.confirm("整期换一批会重新写最多 5 篇，约 10–20 分钟，完成后整期替换雷达。继续？")) return;
+  btn.disabled = true;
+  btn.textContent = "启动中…";
+  try {
+    await api("/api/radar/rebuild", { method: "POST" });
+    toast("已开始整期换一批，约 10–20 分钟");
+    pollRebuild(btn);
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = "整期换一批";
+    toast("启动失败：" + err.message, true);
+  }
+}
+
+async function pollRebuild(btn) {
+  const started = Date.now();
+  while (Date.now() - started < 45 * 60 * 1000) {
+    await new Promise((r) => setTimeout(r, 10000));
+    let data;
+    try {
+      data = await api("/api/radar/rebuild/status");
+    } catch (err) {
+      continue;
+    }
+    if (data.status === "running") {
+      btn.textContent = `写作 ${num(data.done)}/${num(data.total)}`;
+      continue;
+    }
+    if (data.status === "done") {
+      btn.disabled = false;
+      btn.textContent = "整期换一批";
+      const date = state.issue?.date;
+      const slot = state.issue?.slot;
+      if (date && slot) await openIssue(date, slot);
+      state.tab = "radar";
+      renderTabs();
+      renderContent();
+      toast("整期换一批完成");
+      return;
+    }
+    if (data.status === "error") {
+      btn.disabled = false;
+      btn.textContent = "整期换一批";
+      toast("整期换一批失败：" + (data.error || "未知错误"), true);
+      return;
+    }
+  }
+  btn.disabled = false;
+  btn.textContent = "整期换一批";
+  toast("整期换一批超时，请查看 output/radar_batch.log", true);
 }
 
 async function maybeCatchup() {
