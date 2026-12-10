@@ -1,5 +1,5 @@
 /* 辰午财经 · 选题雷达 前端 */
-const state = { issues: [], issue: null, candidates: null, tab: "dashboard", scanBusy: false, lastVersion: null, statusBusy: false, writing: {}, writtenByTitle: {}, radarMax: 5 };
+const state = { issues: [], issue: null, candidates: null, tab: "dashboard", scanBusy: false, lastVersion: null, statusBusy: false, writing: {}, writtenByTitle: {}, versionsByTitle: {}, radarMax: 5 };
 const STATIC = window.__STATIC_DATA__ || null;
 
 const $ = (sel) => document.querySelector(sel);
@@ -78,7 +78,9 @@ async function boot() {
       if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
-    if (event.target.closest("[data-goto-candidates]")) {
+    const goto = event.target.closest("[data-goto-candidates]");
+    if (goto) {
+      state.focusCandidate = goto.dataset.candidateTitle || "";
       state.tab = "candidates";
       renderTabs();
       renderContent();
@@ -117,6 +119,69 @@ async function boot() {
         .catch((err) => toast("读取失败：" + err.message, true));
       return;
     }
+    const versionChip = event.target.closest("[data-version-id]");
+    if (versionChip) {
+      const row = versionChip.closest("[data-version-row]");
+      if (row) {
+        row.dataset.selectedId = versionChip.dataset.versionId;
+        row.querySelectorAll("[data-version-id]").forEach((b) => b.classList.toggle("active", b === versionChip));
+      }
+      api(`/api/write/status?id=${encodeURIComponent(versionChip.dataset.versionId)}`)
+        .then((d) => showArticle(d.title, d.article_md || ""))
+        .catch((err) => toast("读取失败：" + err.message, true));
+      return;
+    }
+    const readSelected = event.target.closest("[data-read-selected]");
+    if (readSelected) {
+      const row = readSelected.closest("[data-version-row]");
+      const id = row?.dataset.selectedId;
+      if (!id) return;
+      api(`/api/write/status?id=${encodeURIComponent(id)}`)
+        .then((d) => showArticle(d.title, d.article_md || ""))
+        .catch((err) => toast("读取失败：" + err.message, true));
+      return;
+    }
+    const publishSelected = event.target.closest("[data-publish-selected]");
+    if (publishSelected) {
+      const row = publishSelected.closest("[data-version-row]");
+      const id = row?.dataset.selectedId;
+      if (!id) return;
+      if (!window.confirm(`发布到选题雷达？固定上限 ${state.radarMax || 5} 篇，新稿放第 1 位，超出会移除末尾一篇。`)) return;
+      publishSelected.disabled = true;
+      api("/api/topic/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      })
+        .then(async (data) => {
+          await openIssue(data.date, data.slot);
+          state.tab = "radar";
+          renderTabs();
+          renderContent();
+          loadVersions();
+          const msg = data.removed && data.removed.length
+            ? `已发布；移除末尾：${data.removed.join("、")}`
+            : "已发布到选题雷达";
+          toast(data.warning ? msg + "（发布失败：" + data.warning + "）" : msg, Boolean(data.warning));
+        })
+        .catch((err) => { publishSelected.disabled = false; toast("发布失败：" + err.message, true); });
+      return;
+    }
+    const deleteSelected = event.target.closest("[data-delete-selected]");
+    if (deleteSelected) {
+      const row = deleteSelected.closest("[data-version-row]");
+      const id = row?.dataset.selectedId;
+      if (!id) return;
+      if (!window.confirm("删除这个版本？会移到 archive/deleted，可恢复。")) return;
+      api("/api/write/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      })
+        .then(() => { hideArticle(); loadVersions(); toast("已删除"); })
+        .catch((err) => toast("删除失败：" + err.message, true));
+      return;
+    }
     const publishWritten = event.target.closest("[data-publish-written]");
     if (publishWritten) {
       if (!window.confirm(`发布到选题雷达？固定上限 ${state.radarMax || 5} 篇，新稿放第 1 位，超出会移除末尾一篇。`)) return;
@@ -131,7 +196,7 @@ async function boot() {
           state.tab = "radar";
           renderTabs();
           renderContent();
-          loadWritten();
+          loadVersions();
           const msg = data.removed && data.removed.length
             ? `已发布；移除末尾：${data.removed.join("、")}`
             : "已发布到选题雷达";
@@ -149,7 +214,7 @@ async function boot() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id }),
       })
-        .then(() => { hideArticle(); loadWritten(); toast("已删除"); })
+        .then(() => { hideArticle(); loadVersions(); toast("已删除"); })
         .catch((err) => toast("删除失败：" + err.message, true));
       return;
     }
@@ -168,7 +233,7 @@ async function boot() {
   await loadStatus();
   await loadIssues();
   await loadCandidates();
-  await loadWritten();
+  await loadVersions();
   if (state.issues.length) {
     await openIssue(state.issues[0].date, state.issues[0].slot);
   } else {
@@ -476,7 +541,7 @@ function renderDashboard(host) {
       </div>
     </div>`).join("");
 
-  const heatBars = clusters.map((c, i) => `<div class="bar-row" data-goto-candidates="1">
+  const heatBars = clusters.map((c, i) => `<div class="bar-row" data-goto-candidates="1" data-candidate-title="${esc(c.lead_title || c.title || "")}">
       <div class="bar-rank">0${i + 1}</div>
       <div>
         <div class="bar-title">${esc(c.lead_title || c.title || "")}</div>
@@ -515,7 +580,8 @@ function renderDashboard(host) {
         ${topicBars || `<p class="mini">还没有完整选题包，先点击「立即扫描」看候选池。</p>`}
       </div>
       <div class="card dash-panel">
-        <h3>热点主题分布</h3>
+        <h3>候选热点分布</h3>
+        <p class="mini" style="margin:-4px 0 8px">最近一次扫描自动生成，点击任意一条进入候选池。</p>
         ${heatBars || `<p class="mini">暂无扫描数据。</p>`}
       </div>
     </div>
@@ -590,6 +656,14 @@ function renderCandidates(host) {
         <button class="copy-btn" data-copy="${esc(cluster.lead_title || cluster.title || "")}">复制标题</button>
         <button class="write-btn" data-write-cluster="${idx}" data-write-title="${esc(title)}" ${STATIC || writing ? "disabled" : ""}>${label}</button>
       </div>
+      <div class="version-row" data-version-row="${esc(title)}">
+        <div class="version-list"><span class="hint">暂无已写版本</span></div>
+        <div class="version-actions">
+          <button class="read-btn" data-read-selected="1" disabled>查看文章</button>
+          <button class="publish-btn" data-publish-selected="1" disabled>发布到雷达</button>
+          <button class="delete-btn" data-delete-selected="1" disabled>删除</button>
+        </div>
+      </div>
     </div>`;
   }).join("");
 
@@ -599,12 +673,65 @@ function renderCandidates(host) {
         <a class="copy-btn" href="/api/brief" download="topic_brief.md">导出选题单</a>
       </div>
     </div>
-    <div class="written-block">
-      <div class="section-line"><h3>已写文章</h3><span class="hint">弹窗关了也能在这里找</span></div>
-      <div id="writtenList" class="written-list"><span class="hint">加载中…</span></div>
-    </div>
     ${cards || emptyState("候选为空", "本次扫描没有过线新闻，稍后再试。")}`;
-  loadWritten();
+  loadVersions();
+  if (state.focusCandidate) {
+    const focus = state.focusCandidate;
+    state.focusCandidate = "";
+    const titleEl = [...host.querySelectorAll(".cluster-title")].find((el) => el.textContent.trim() === focus);
+    const card = titleEl?.closest(".cluster");
+    if (card) {
+      card.scrollIntoView({ block: "center", behavior: "smooth" });
+      card.classList.add("focus-flash");
+      setTimeout(() => card.classList.remove("focus-flash"), 1800);
+    }
+  }
+}
+
+async function loadVersions() {
+  if (STATIC) return;
+  try {
+    const data = await api("/api/write/versions");
+    state.versionsByTitle = data.titles || {};
+  } catch (err) {
+    state.versionsByTitle = {};
+  }
+  state.writtenByTitle = {};
+  for (const [title, items] of Object.entries(state.versionsByTitle)) {
+    const written = (items || []).filter((it) => it.status === "written");
+    if (written.length) {
+      written.sort((a, b) => (num(a.version, 0) - num(b.version, 0)) || String(a.written_at || "").localeCompare(String(b.written_at || "")));
+      state.writtenByTitle[title] = written[written.length - 1];
+    }
+  }
+  renderVersionRows();
+  refreshCandidateButtons();
+}
+
+function renderVersionRows() {
+  document.querySelectorAll("[data-version-row]").forEach((row) => {
+    const title = row.dataset.versionRow || "";
+    const items = (state.versionsByTitle[title] || []).slice().sort((a, b) =>
+      (num(a.version, 0) - num(b.version, 0)) || String(a.written_at || "").localeCompare(String(b.written_at || ""))
+    );
+    const list = row.querySelector(".version-list");
+    const read = row.querySelector("[data-read-selected]");
+    const publish = row.querySelector("[data-publish-selected]");
+    const del = row.querySelector("[data-delete-selected]");
+    if (!items.length) {
+      if (list) list.innerHTML = '<span class="hint">暂无已写版本</span>';
+      [read, publish, del].forEach((b) => { if (b) b.disabled = true; });
+      return;
+    }
+    const latest = items[items.length - 1];
+    row.dataset.selectedId = latest.id;
+    if (list) {
+      list.innerHTML = items.map((it, idx) =>
+        `<button class="version-chip${it.id === latest.id ? " active" : ""}" data-version-id="${esc(it.id)}" data-version-title="${esc(title)}">第${num(it.version, idx + 1)}版${it.archived ? " · 旧" : ""}</button>`
+      ).join("");
+    }
+    [read, publish, del].forEach((b) => { if (b) b.disabled = false; });
+  });
 }
 
 async function loadWritten() {
@@ -668,14 +795,6 @@ function refreshCandidateButtons() {
     if (written) {
       btn.textContent = `重新写作 · 第${num(written.version, 1) + 1}版`;
       btn.disabled = false;
-      const actions = btn.parentElement;
-      if (actions && !actions.querySelector(`[data-read-written="${written.id}"]`)) {
-        const read = document.createElement("button");
-        read.className = "read-btn";
-        read.dataset.readWritten = written.id;
-        read.textContent = "查看文章";
-        btn.after(read);
-      }
     }
   });
 }
@@ -937,16 +1056,9 @@ async function pollWrite(id, btn, title, idleLabel) {
       if (btn) {
         btn.textContent = `重新写作 · 第${version + 1}版`;
         btn.disabled = false;
-        if (!document.querySelector(`[data-read-written="${id}"]`)) {
-          const read = document.createElement("button");
-          read.className = "read-btn";
-          read.dataset.readWritten = id;
-          read.textContent = "查看文章";
-          btn.after(read);
-        }
       }
       showArticle(data.title || title, data.article_md || "");
-      loadWritten();
+      loadVersions();
       return;
     }
     if (data.status === "error") {
