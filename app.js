@@ -685,7 +685,7 @@ async function submitWrite(index, btn) {
   if (!cluster) return;
   if (btn) { btn.disabled = true; btn.textContent = "提交中…"; }
   try {
-    await api("/api/write", {
+    const data = await api("/api/write", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -704,7 +704,7 @@ async function submitWrite(index, btn) {
       toast(data.message || "已登记写作请求");
     }
   } catch (err) {
-    if (btn) { btn.disabled = false; btn.textContent = "写这篇文章"; }
+    if (btn) { btn.disabled = false; btn.textContent = "开始写作"; }
     toast("提交失败：" + err.message, true);
   }
 }
