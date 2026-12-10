@@ -525,6 +525,7 @@ function topicCard(topic, index) {
           <span class="badge dark">爆款可能性 ${viral}</span>
         </div>
         ${topic.article_url ? `<a class="article-link" href="${esc(topic.article_url)}" target="_blank" rel="noopener">打开文章页 ↗</a>` : ""}
+        <button class="delete-btn topic-delete" data-delete-topic="${num(topic.rank, index + 1)}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可删" : "删除"}</button>
       </div>
       <div class="score-ring" style="--p:${score}"><b>${num(topic.score)}</b><small>热度</small></div>
     </div>

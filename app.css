@@ -371,3 +371,4 @@ tr:last-child td{border-bottom:none}
 .candidate-check{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:var(--muted);cursor:pointer}
 .candidate-check input{accent-color:var(--gold)}
 .cluster-selected{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold) inset}
+.topic-delete{margin-left:8px;vertical-align:middle}
