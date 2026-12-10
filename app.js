@@ -1,5 +1,5 @@
 /* 辰午财经 · 选题雷达 前端 */
-const state = { issues: [], issue: null, candidates: null, tab: "dashboard", scanBusy: false, lastVersion: null, statusBusy: false, writing: {}, writtenByTitle: {} };
+const state = { issues: [], issue: null, candidates: null, tab: "dashboard", scanBusy: false, lastVersion: null, statusBusy: false, writing: {}, writtenByTitle: {}, radarMax: 5 };
 const STATIC = window.__STATIC_DATA__ || null;
 
 const $ = (sel) => document.querySelector(sel);
@@ -115,6 +115,29 @@ async function boot() {
       api(`/api/write/status?id=${encodeURIComponent(readWritten.dataset.readWritten)}`)
         .then((d) => showArticle(d.title, d.article_md || ""))
         .catch((err) => toast("读取失败：" + err.message, true));
+      return;
+    }
+    const publishWritten = event.target.closest("[data-publish-written]");
+    if (publishWritten) {
+      if (!window.confirm(`发布到选题雷达？固定上限 ${state.radarMax || 5} 篇，新稿放第 1 位，超出会移除末尾一篇。`)) return;
+      publishWritten.disabled = true;
+      api("/api/topic/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: publishWritten.dataset.publishWritten }),
+      })
+        .then(async (data) => {
+          await openIssue(data.date, data.slot);
+          state.tab = "radar";
+          renderTabs();
+          renderContent();
+          loadWritten();
+          const msg = data.removed && data.removed.length
+            ? `已发布；移除末尾：${data.removed.join("、")}`
+            : "已发布到选题雷达";
+          toast(data.warning ? msg + "（发布失败：" + data.warning + "）" : msg, Boolean(data.warning));
+        })
+        .catch((err) => { publishWritten.disabled = false; toast("发布失败：" + err.message, true); });
       return;
     }
     const deleteWritten = event.target.closest("[data-delete-written]");
@@ -342,9 +365,10 @@ function renderContent() {
     renderDashboard(host);
   } else if (state.tab === "radar") {
     const topics = state.issue?.topics || [];
-    host.innerHTML = topics.length
+    const head = `<div class="section-line"><h2>选题雷达</h2><span class="hint">本期 ${topics.length} 篇 · 固定上限 ${state.radarMax || 5} 篇</span></div>`;
+    host.innerHTML = head + (topics.length
       ? topics.map((t, i) => topicCard(t, i)).join("")
-      : emptyState("还没有选题", "先扫描一次，或等待下一个整点的完整选题包。");
+      : emptyState("还没有选题", "先扫描一次，或等待下一个整点的完整选题包。"));
   } else if (state.tab === "candidates") {
     renderCandidates(host);
   } else if (state.tab === "prompt") {
@@ -620,6 +644,7 @@ async function loadWritten() {
         </div>
         <div class="written-actions">
           <button class="read-btn" data-read-written="${esc(it.id)}" ${disabled}>查看文章</button>
+          <button class="publish-btn" data-publish-written="${esc(it.id)}" ${it.published_at ? "disabled" : ""}>${it.published_at ? "已发布" : "发布到雷达"}</button>
           <button class="delete-btn" data-delete-written="${esc(it.id)}">删除</button>
         </div>
       </div>`;
