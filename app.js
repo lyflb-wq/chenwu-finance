@@ -656,7 +656,7 @@ function renderCandidates(host) {
         <button class="copy-btn" data-copy="${esc(cluster.lead_title || cluster.title || "")}">复制标题</button>
         <button class="write-btn" data-write-cluster="${idx}" data-write-title="${esc(title)}" ${STATIC || writing ? "disabled" : ""}>${label}</button>
       </div>
-      <div class="version-row" data-version-row="${esc(title)}">
+      <div class="version-row" data-version-row="${esc(title)}" hidden>
         <div class="version-list"><span class="hint">暂无已写版本</span></div>
         <div class="version-actions">
           <button class="read-btn" data-read-selected="1" disabled>查看文章</button>
@@ -719,10 +719,12 @@ function renderVersionRows() {
     const publish = row.querySelector("[data-publish-selected]");
     const del = row.querySelector("[data-delete-selected]");
     if (!items.length) {
-      if (list) list.innerHTML = '<span class="hint">暂无已写版本</span>';
+      row.hidden = true;
+      if (list) list.innerHTML = "";
       [read, publish, del].forEach((b) => { if (b) b.disabled = true; });
       return;
     }
+    row.hidden = false;
     const latest = items[items.length - 1];
     row.dataset.selectedId = latest.id;
     if (list) {
