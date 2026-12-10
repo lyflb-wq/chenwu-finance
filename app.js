@@ -369,7 +369,7 @@ function topicCard(topic, index) {
           <span class="badge dark">爆款可能性 ${viral}</span>
         </div>
         <div class="topic-actions">
-          <button class="topic-write" data-write-topic="${num(topic.rank, index + 1)}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : (topic.article_url ? "重新写作" : "开始写作")}</button>
+          <button class="topic-write" data-write-topic="${num(topic.rank, index + 1)}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : (() => { const w = state.writtenByTitle[topic.title]; const n = w ? num(w.version, 1) + 1 : (topic.article_url ? 2 : 1); return `${topic.article_url || w ? "重新写作" : "开始写作"} · 第${n}版`; })()}</button>
           ${topic.article_url ? `<a class="read-btn" href="${esc(topic.article_url)}" target="_blank" rel="noopener">查看文章</a>` : ""}
         </div>
       </div>
@@ -521,7 +521,8 @@ function renderCandidates(host) {
     const title = cluster.lead_title || cluster.title || "";
     const writing = Boolean(state.writing[title]);
     const written = state.writtenByTitle[title];
-    const label = STATIC ? "本机可写" : (writing ? "写作中…" : (written ? "重新写作" : "开始写作"));
+    const nextVersion = written ? (num(written.version, 1) + 1) : 1;
+    const label = STATIC ? "本机可写" : (writing ? "写作中…" : (written ? `重新写作 · 第${nextVersion}版` : "开始写作 · 第1版"));
     return `<div class="card cluster">
       <div class="cluster-top">
         <div>
@@ -583,7 +584,7 @@ async function loadWritten() {
       return `<div class="written-item">
         <div class="written-copy">
           <span class="written-title">${esc(it.title)}</span>
-          <span class="written-meta">${status} · ${num(it.chars)} 字${it.prompt_sha256 ? ` · 提示词 ${esc(it.prompt_sha256)}` : ""}</span>
+          <span class="written-meta">第${num(it.version, 1)}版 · ${status} · ${num(it.chars)} 字${it.prompt_sha256 ? ` · 提示词 ${esc(it.prompt_sha256)}` : ""}</span>
         </div>
         <div class="written-actions">
           <button class="read-btn" data-read-written="${esc(it.id)}" ${disabled}>查看文章</button>
@@ -608,7 +609,7 @@ function refreshCandidateButtons() {
     }
     const written = state.writtenByTitle[title];
     if (written) {
-      btn.textContent = "重新写作";
+      btn.textContent = `重新写作 · 第${num(written.version, 1) + 1}版`;
       btn.disabled = false;
       const actions = btn.parentElement;
       if (actions && !actions.querySelector(`[data-read-written="${written.id}"]`)) {
@@ -831,6 +832,8 @@ async function submitTopicWrite(rank, btn) {
   const topic = (state.issue?.topics || []).find((t) => Number(t.rank) === rank);
   if (!topic) return;
   const rewrite = Boolean(topic.article_url);
+  const writtenTopic = state.writtenByTitle[topic.title];
+  const nextVersion = writtenTopic ? (num(writtenTopic.version, 1) + 1) : (topic.article_url ? 2 : 1);
   if (btn) { btn.disabled = true; btn.textContent = "提交中…"; }
   try {
     const data = await api("/api/write", {
@@ -844,11 +847,12 @@ async function submitTopicWrite(rank, btn) {
         items: (topic.sources || []).map((s) => ({ title: s.name, url: s.url })),
         notes: "rewrite existing topic",
         force: Boolean(topic.article_url),
+        base_version: topic.article_url ? 1 : 0,
       }),
     });
     if (data.mode === "api" || data.mode === "existing") {
       if (btn) btn.textContent = "写作中…";
-      pollWrite(data.id, btn, topic.title, rewrite ? "重新写作" : "开始写作");
+      pollWrite(data.id, btn, topic.title, rewrite ? `重新写作 · 第${nextVersion}版` : "开始写作 · 第1版");
     } else {
       if (btn) btn.textContent = "已登记";
       toast(data.message || "已登记写作请求");
@@ -871,9 +875,10 @@ async function pollWrite(id, btn, title, idleLabel) {
     }
     if (data.status === "written") {
       delete state.writing[title];
-      state.writtenByTitle[title] = { id, title, status: "written", chars: (data.article_md || "").length };
+      const version = num(data.version, 1);
+      state.writtenByTitle[title] = { id, title, status: "written", version, chars: (data.article_md || "").length };
       if (btn) {
-        btn.textContent = "重新写作";
+        btn.textContent = `重新写作 · 第${version + 1}版`;
         btn.disabled = false;
         if (!document.querySelector(`[data-read-written="${id}"]`)) {
           const read = document.createElement("button");
