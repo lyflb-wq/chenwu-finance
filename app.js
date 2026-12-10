@@ -404,6 +404,7 @@ function renderHero() {
   }
   const meta = state.issue.meta || {};
   const topics = state.issue.topics || [];
+  const scanAt = (state.candidates?.generated_at || "").slice(11, 16);
   const top = topics.slice(0, 3).map((t) =>
     `<span class="hero-badge">${esc(t.grade || "")} · ${num(t.score)} · ${esc(String(t.title || "").slice(0, 16))}</span>`
   ).join("");
@@ -415,7 +416,7 @@ function renderHero() {
       <div class="hero-stat"><b>${num(meta.top_score)}</b><span>最高爆款指数</span></div>
       <div class="hero-stat"><b>${topics.length}</b><span>入选选题</span></div>
       <div class="hero-stat"><b>${(state.issue.rejected || []).length}</b><span>筛除候选</span></div>
-      <div class="hero-stat"><b>${esc(meta.slot || "")}</b><span>扫描时点</span></div>
+      <div class="hero-stat"><b>${esc(scanAt || "—")}</b><span>最近扫描</span></div>
     </div>
     <div class="hero-tags">${top}</div>
   </div>`;
@@ -589,9 +590,9 @@ function renderDashboard(host) {
       <div class="kpi"><b>${esc(meta.slot || "—")}</b><span>本期时点</span><small>${esc(meta.data_cutoff || "等待生成")}</small></div>
     </div>
 
-    ${(issue?.brief || []).length ? `<div class="card dash-panel" style="margin-bottom:12px">
+    ${rankedTopics.length ? `<div class="card dash-panel" style="margin-bottom:12px">
       <h3>本小时结论</h3>
-      <ol class="dash-brief">${(issue.brief || []).map((b) => `<li>${esc(b)}</li>`).join("")}</ol>
+      <ol class="dash-brief">${rankedTopics.slice(0, 4).map((t) => `<li><b>${esc(t.title || "")}</b>${t.heat_note ? `<span class="mini">${esc(t.heat_note)}</span>` : ""}</li>`).join("")}</ol>
     </div>` : ""}
 
     <div class="dash-2">
