@@ -542,7 +542,10 @@ function renderDashboard(host) {
   const nextSlot = slots.find((s) => s > now.getHours());
   const nextLabel = nextSlot ? `${String(nextSlot).padStart(2, "0")}:00` : "明日 08:00";
 
-  const topicBars = topics.map((t, i) => `<div class="bar-row" data-goto-topic="${num(t.rank, i + 1)}">
+  const rankedTopics = [...topics].sort((a, b) =>
+    (num(b.score) - num(a.score)) || (num(a.rank) - num(b.rank))
+  );
+  const topicBars = rankedTopics.map((t, i) => `<div class="bar-row" data-goto-topic="${num(t.rank, i + 1)}">
       <div class="bar-rank">0${i + 1}</div>
       <div>
         <div class="bar-title">${esc(t.title || "")}</div>
