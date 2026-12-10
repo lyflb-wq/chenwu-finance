@@ -337,3 +337,10 @@ tr:last-child td{border-bottom:none}
 .written-item:hover{border-color:var(--gold)}
 .written-title{display:block;font-size:12px;color:var(--ink);line-height:1.5;margin-bottom:4px}
 .written-meta{display:block;font-size:10px;color:var(--muted)}
+.written-item{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  border:1px solid var(--line);background:var(--paper);border-radius:8px;padding:9px 11px}
+.written-copy{min-width:0}
+.read-btn{border:1px solid var(--gold);background:transparent;color:var(--dark);border-radius:6px;
+  font-size:10.5px;padding:3px 9px;cursor:pointer;white-space:nowrap}
+.read-btn:hover{background:#f6edd6}
+.read-btn:disabled{opacity:.5;cursor:not-allowed}

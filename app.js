@@ -529,11 +529,12 @@ function renderCandidates(host) {
       <div class="hint">${esc(data.generated_at || "")} · ${num(stats.raw_items)} 条原始 / ${num(stats.scored_items)} 条过线 / ${clusters.length} 个集群
         <a class="copy-btn" href="/api/brief" download="topic_brief.md">导出选题单</a>
       </div>
-    </div>${cards || emptyState("候选为空", "本次扫描没有过线新闻，稍后再试。")}
+    </div>
     <div class="written-block">
-      <div class="section-line"><h3>已写文章</h3><span class="hint">点击读全文</span></div>
+      <div class="section-line"><h3>已写文章</h3><span class="hint">弹窗关了也能在这里找</span></div>
       <div id="writtenList" class="written-list"><span class="hint">加载中…</span></div>
-    </div>`;
+    </div>
+    ${cards || emptyState("候选为空", "本次扫描没有过线新闻，稍后再试。")}`;
   loadWritten();
 }
 
@@ -554,10 +555,14 @@ async function loadWritten() {
     }
     host.innerHTML = items.map((it) => {
       const status = it.status === "written" ? "已写完" : it.status === "writing" ? "写作中" : "失败";
-      return `<button class="written-item" data-read-written="${esc(it.id)}">
-        <span class="written-title">${esc(it.title)}</span>
-        <span class="written-meta">${status} · ${num(it.chars)} 字</span>
-      </button>`;
+      const disabled = it.status === "written" ? "" : "disabled";
+      return `<div class="written-item">
+        <div class="written-copy">
+          <span class="written-title">${esc(it.title)}</span>
+          <span class="written-meta">${status} · ${num(it.chars)} 字</span>
+        </div>
+        <button class="read-btn" data-read-written="${esc(it.id)}" ${disabled}>查看文章</button>
+      </div>`;
     }).join("");
   } catch (err) {
     host.innerHTML = '<span class="hint">读取写作记录失败</span>';
@@ -757,7 +762,17 @@ async function pollWrite(id, btn, title, idleLabel) {
     }
     if (data.status === "written") {
       delete state.writing[title];
-      if (btn) btn.textContent = "已写完";
+      if (btn) {
+        btn.textContent = "已写完";
+        btn.disabled = true;
+        if (!document.querySelector(`[data-read-written="${id}"]`)) {
+          const read = document.createElement("button");
+          read.className = "read-btn";
+          read.dataset.readWritten = id;
+          read.textContent = "查看文章";
+          btn.after(read);
+        }
+      }
       showArticle(data.title || title, data.article_md || "");
       loadWritten();
       return;
