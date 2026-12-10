@@ -367,3 +367,4 @@ tr:last-child td{border-bottom:none}
 .version-chip.active{background:var(--dark);border-color:var(--dark);color:var(--paper)}
 .version-actions{display:flex;gap:6px;align-items:center;margin-left:auto;flex-wrap:wrap}
 .focus-flash{outline:2px solid var(--gold);outline-offset:3px;transition:outline-color .3s}
+.radar-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

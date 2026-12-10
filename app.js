@@ -95,13 +95,30 @@ async function boot() {
       if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
-    if (event.target.closest("#writeNow")) {
-      const btn = event.target.closest("#writeNow");
+    if (event.target.closest("#radarScan")) {
+      const btn = event.target.closest("#radarScan");
+      btn.disabled = true;
+      btn.textContent = "扫描中…";
+      api("/api/scan", { method: "POST" })
+        .then(async (data) => {
+          const stats = data.stats || {};
+          toast(`扫描完成：${num(stats.raw_items)} 条原始 / ${num(stats.clusters)} 个集群`);
+          await loadCandidates();
+          await loadStatus();
+          renderTabs();
+          renderContent();
+        })
+        .catch((err) => toast(err.message, true))
+        .finally(() => { btn.disabled = false; btn.textContent = "立即扫描"; });
+      return;
+    }
+    if (event.target.closest("#radarWrite")) {
+      const btn = event.target.closest("#radarWrite");
       btn.disabled = true;
       btn.textContent = "写稿中…";
       api("/api/write/now", { method: "POST" })
         .then(() => toast("已启动手动写稿，完成后自动刷新"))
-        .catch((err) => { btn.disabled = false; btn.textContent = "立即写一篇"; toast("启动失败：" + err.message, true); });
+        .catch((err) => { btn.disabled = false; btn.textContent = "手动写一篇"; toast("启动失败：" + err.message, true); });
       return;
     }
     const goto = event.target.closest("[data-goto-candidates]");
@@ -458,7 +475,14 @@ function renderContent() {
     renderDashboard(host);
   } else if (state.tab === "radar") {
     const topics = state.issue?.topics || [];
-    const head = `<div class="section-line"><h2>选题雷达</h2><span class="hint">本期 ${topics.length} 篇 · 固定上限 ${state.radarMax || 5} 篇</span></div>`;
+    const head = `<div class="section-line">
+      <h2>选题雷达</h2>
+      <div class="hint radar-actions">
+        <span>本期 ${topics.length} 篇 · 固定上限 ${state.radarMax || 5} 篇</span>
+        <button id="radarScan" class="copy-btn" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可扫描" : "立即扫描"}</button>
+        <button id="radarWrite" class="write-btn" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : "手动写一篇"}</button>
+      </div>
+    </div>`;
     host.innerHTML = head + (topics.length
       ? topics.map((t, i) => topicCard(t, i)).join("")
       : emptyState("还没有选题", "先点「立即扫描」，再在候选池选一篇「开始写作」；每天 08:10 也会自动写一篇。"));
@@ -700,7 +724,6 @@ function renderCandidates(host) {
   host.innerHTML = `<div class="section-line">
       <h2>候选池</h2>
       <div class="hint">${esc(data.generated_at || "")} · ${num(stats.raw_items)} 条原始 / ${num(stats.scored_items)} 条过线 / ${clusters.length} 个集群
-        <button id="writeNow" class="write-btn">立即写一篇</button>
         <a class="copy-btn" href="/api/brief" download="topic_brief.md">导出选题单</a>
       </div>
     </div>
