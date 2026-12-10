@@ -95,6 +95,19 @@ async function boot() {
         .catch((err) => toast("读取失败：" + err.message, true));
       return;
     }
+    const deleteWritten = event.target.closest("[data-delete-written]");
+    if (deleteWritten) {
+      const id = deleteWritten.dataset.deleteWritten;
+      if (!window.confirm("删除这篇文章？删除后会移到 archive/deleted，可恢复。")) return;
+      api("/api/write/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      })
+        .then(() => { hideArticle(); loadWritten(); toast("已删除"); })
+        .catch((err) => toast("删除失败：" + err.message, true));
+      return;
+    }
     const copy = event.target.closest("[data-copy]");
     if (copy) {
       navigator.clipboard.writeText(copy.getAttribute("data-copy"))
@@ -563,7 +576,10 @@ async function loadWritten() {
           <span class="written-title">${esc(it.title)}</span>
           <span class="written-meta">${status} · ${num(it.chars)} 字</span>
         </div>
-        <button class="read-btn" data-read-written="${esc(it.id)}" ${disabled}>查看文章</button>
+        <div class="written-actions">
+          <button class="read-btn" data-read-written="${esc(it.id)}" ${disabled}>查看文章</button>
+          <button class="delete-btn" data-delete-written="${esc(it.id)}">删除</button>
+        </div>
       </div>`;
     }).join("");
   } catch (err) {

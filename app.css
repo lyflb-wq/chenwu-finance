@@ -345,3 +345,7 @@ tr:last-child td{border-bottom:none}
 .read-btn:hover{background:#f6edd6}
 .read-btn:disabled{opacity:.5;cursor:not-allowed}
 .topic-actions{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.written-actions{display:flex;gap:6px;align-items:center}
+.delete-btn{border:1px solid var(--line);background:transparent;color:#9b3b2f;border-radius:6px;
+  font-size:10.5px;padding:3px 9px;cursor:pointer;white-space:nowrap}
+.delete-btn:hover{border-color:#9b3b2f;background:#fbf0ed}
