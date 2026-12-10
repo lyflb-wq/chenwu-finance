@@ -88,6 +88,28 @@ async function boot() {
     if (writeBtn) { submitWrite(Number(writeBtn.dataset.writeCluster), writeBtn); return; }
     const topicWrite = event.target.closest("[data-write-topic]");
     if (topicWrite) { submitTopicWrite(Number(topicWrite.dataset.writeTopic), topicWrite); return; }
+    const deleteTopic = event.target.closest("[data-delete-topic]");
+    if (deleteTopic) {
+      const issue = state.issue || {};
+      if (!issue.date || !issue.slot) return;
+      const rank = Number(deleteTopic.dataset.deleteTopic);
+      if (!window.confirm(`从选题雷达删除第 ${rank} 篇？文章页会重建，已写文章不受影响。`)) return;
+      deleteTopic.disabled = true;
+      api("/api/topic/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date: issue.date, slot: issue.slot, rank }),
+      })
+        .then(async (data) => {
+          await openIssue(issue.date, issue.slot);
+          state.tab = "radar";
+          renderTabs();
+          renderContent();
+          toast(data.warning ? "已删除，但发布失败：" + data.warning : "已从选题雷达删除", Boolean(data.warning));
+        })
+        .catch((err) => { deleteTopic.disabled = false; toast("删除失败：" + err.message, true); });
+      return;
+    }
     const readWritten = event.target.closest("[data-read-written]");
     if (readWritten) {
       api(`/api/write/status?id=${encodeURIComponent(readWritten.dataset.readWritten)}`)
@@ -372,6 +394,7 @@ function topicCard(topic, index) {
         <div class="topic-actions">
           <button class="topic-write" data-write-topic="${num(topic.rank, index + 1)}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : (() => { const w = state.writtenByTitle[topic.title]; const n = w ? num(w.version, 1) + 1 : (topic.article_url ? 2 : 1); return `${topic.article_url || w ? "重新写作" : "开始写作"} · 第${n}版`; })()}</button>
           ${topic.article_url ? `<a class="read-btn" href="${esc(topic.article_url)}" target="_blank" rel="noopener">查看文章</a>` : ""}
+          <button class="delete-btn" data-delete-topic="${num(topic.rank, index + 1)}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可删" : "删除"}</button>
         </div>
       </div>
       <div class="score-ring" style="--p:${score}"><b>${num(topic.score)}</b><small>热度</small></div>
