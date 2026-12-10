@@ -420,7 +420,7 @@ function renderHero() {
     host.innerHTML = `<div class="hero">
       <div class="hero-kicker">CHENWU FINANCE · HOURLY RADAR</div>
       <h1>还没有生成选题包</h1>
-      <p class="hero-summary">每小时自动扫描候选；每天 08:10 自动写一篇，也可以手动点候选的「开始写作」。</p>
+      <p class="hero-summary">每小时自动扫描候选；每天 05:30 / 19:10 自动写一篇；也可以在雷达点「整期换一批」。</p>
       <div class="hero-stats">
         <div class="hero-stat"><b>${state.issues.length}</b><span>历史期数</span></div>
         <div class="hero-stat"><b>每小时</b><span>自动扫描</span></div>
@@ -484,7 +484,7 @@ function renderContent() {
     </div>`;
     host.innerHTML = head + (topics.length
       ? topics.map((t, i) => topicCard(t, i)).join("")
-      : emptyState("还没有选题", "先扫描；每天 08:10 自动写一篇，或点「整期换一批」。"));
+      : emptyState("还没有选题", "先扫描；每天 05:30 / 19:10 自动写一篇，或点「整期换一批」。"));
   } else if (state.tab === "candidates") {
     renderCandidates(host);
   } else if (state.tab === "prompt") {
@@ -625,7 +625,7 @@ function renderDashboard(host) {
     <div class="dash-2">
       <div class="card dash-panel">
         <h3>本期选题梯队</h3>
-        ${topicBars || `<p class="mini">还没有成稿；先扫描，或等每天 08:10 自动写一篇。</p>`}
+        ${topicBars || `<p class="mini">还没有成稿；先扫描，或等每天 05:30 / 19:10 自动写一篇。</p>`}
       </div>
       <div class="card dash-panel">
         <h3>热点主题分布</h3>
@@ -650,7 +650,7 @@ function renderDashboard(host) {
       <div class="card dash-panel">
         <h3>自动任务</h3>
         <div class="auto-line"><span>扫描</span><b>每小时 :05</b></div>
-        <div class="auto-line"><span>自动写作</span><b>每天 08:10（通过质量门才发布）</b></div>
+        <div class="auto-line"><span>自动写作</span><b>每天 05:30 / 19:10（通过质量门才发布）</b></div>
         <div class="auto-line"><span>最近扫描</span><b>${esc((candidates?.generated_at || "").slice(11, 16) || "—")}</b></div>
         <div class="auto-line"><span>夜间模式</span><b>23:00–07:00 只扫描</b></div>
       </div>
