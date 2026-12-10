@@ -58,6 +58,12 @@ function emptyState(title, text) {
 document.addEventListener("DOMContentLoaded", boot);
 
 async function boot() {
+  if (STATIC) {
+    const scan = $("#scanBtn");
+    scan.textContent = "静态快照";
+    scan.disabled = true;
+    scan.title = "请在本机 Dashboard 扫描";
+  }
   $("#scanBtn").addEventListener("click", scanNow);
   $("#refreshBtn").addEventListener("click", refreshAll);
   $("#content").addEventListener("click", (event) => {
