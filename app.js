@@ -352,8 +352,10 @@ function topicCard(topic, index) {
           <span class="badge ${badgeClass(sensitivity)}">敏感性 ${esc(sensitivity)}</span>
           <span class="badge dark">爆款可能性 ${viral}</span>
         </div>
-        ${topic.article_url ? `<a class="article-link" href="${esc(topic.article_url)}" target="_blank" rel="noopener">打开文章页 ↗</a>` : ""}
-        <button class="topic-write" data-write-topic="${num(topic.rank, index + 1)}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : "重新写作"}</button>
+        <div class="topic-actions">
+          <button class="topic-write" data-write-topic="${num(topic.rank, index + 1)}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : "开始写作"}</button>
+          ${topic.article_url ? `<a class="read-btn" href="${esc(topic.article_url)}" target="_blank" rel="noopener">查看文章</a>` : ""}
+        </div>
       </div>
       <div class="score-ring" style="--p:${score}"><b>${num(topic.score)}</b><small>热度</small></div>
     </div>
@@ -739,13 +741,13 @@ async function submitTopicWrite(rank, btn) {
     });
     if (data.mode === "api") {
       if (btn) btn.textContent = "写作中…";
-      pollWrite(data.id, btn, topic.title, "重新写作");
+      pollWrite(data.id, btn, topic.title, "开始写作");
     } else {
       if (btn) btn.textContent = "已登记";
       toast(data.message || "已登记写作请求");
     }
   } catch (err) {
-    if (btn) { btn.disabled = false; btn.textContent = "重新写作"; }
+    if (btn) { btn.disabled = false; btn.textContent = "开始写作"; }
     toast("提交失败：" + err.message, true);
   }
 }

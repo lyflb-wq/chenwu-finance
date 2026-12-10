@@ -344,3 +344,4 @@ tr:last-child td{border-bottom:none}
   font-size:10.5px;padding:3px 9px;cursor:pointer;white-space:nowrap}
 .read-btn:hover{background:#f6edd6}
 .read-btn:disabled{opacity:.5;cursor:not-allowed}
+.topic-actions{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
