@@ -109,6 +109,10 @@ async function boot() {
       }
       return;
     }
+    if (event.target.closest("#writeSelectedCandidates")) {
+      writeSelected(event.target.closest("#writeSelectedCandidates"));
+      return;
+    }
     if (event.target.closest("#radarWriteSelected")) {
       writeSelected(event.target.closest("#radarWriteSelected"));
       return;
@@ -493,18 +497,9 @@ function renderContent() {
     renderDashboard(host);
   } else if (state.tab === "radar") {
     const topics = state.issue?.topics || [];
-    const head = `<div class="section-line">
-      <h2>选题雷达</h2>
-      <div class="hint radar-actions">
-        <span>本期 ${topics.length} 篇 · 固定上限 ${state.radarMax || 5} 篇</span>
-        <button id="radarScan" class="copy-btn" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可扫描" : "立即扫描"}</button>
-        <button id="radarWriteSelected" class="write-btn" ${STATIC || !state.selectedCandidates.size ? "disabled" : ""}>写选中选题${state.selectedCandidates.size ? `（${state.selectedCandidates.size}）` : ""}</button>
-        <button id="radarWrite" class="write-btn" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : "手动写一篇"}</button>
-      </div>
-    </div>`;
-    host.innerHTML = head + (topics.length
+    host.innerHTML = topics.length
       ? topics.map((t, i) => topicCard(t, i)).join("")
-      : emptyState("还没有选题", "先点「立即扫描」，再在候选池选一篇「开始写作」；每天 08:10 也会自动写一篇。"));
+      : emptyState("还没有选题", "先扫描，或在候选池勾选选题；每天 08:10 也会自动写一篇。");
   } else if (state.tab === "candidates") {
     renderCandidates(host);
   } else if (state.tab === "prompt") {
@@ -551,11 +546,7 @@ function topicCard(topic, index) {
           <span class="badge ${badgeClass(sensitivity)}">敏感性 ${esc(sensitivity)}</span>
           <span class="badge dark">爆款可能性 ${viral}</span>
         </div>
-        <div class="topic-actions">
-          <button class="topic-write" data-write-topic="${num(topic.rank, index + 1)}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : (() => { const w = state.writtenByTitle[topic.title]; const n = w ? num(w.version, 1) + 1 : (topic.article_url ? 2 : 1); return `${topic.article_url || w ? "重新写作" : "开始写作"} · 第${n}版`; })()}</button>
-          ${topic.article_url ? `<a class="read-btn" href="${esc(topic.article_url)}" target="_blank" rel="noopener">查看文章</a>` : ""}
-          <button class="delete-btn" data-delete-topic="${num(topic.rank, index + 1)}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可删" : "删除"}</button>
-        </div>
+        ${topic.article_url ? `<a class="article-link" href="${esc(topic.article_url)}" target="_blank" rel="noopener">打开文章页 ↗</a>` : ""}
       </div>
       <div class="score-ring" style="--p:${score}"><b>${num(topic.score)}</b><small>热度</small></div>
     </div>
@@ -596,10 +587,7 @@ function renderDashboard(host) {
   const nextSlot = slots.find((s) => s > now.getHours());
   const nextLabel = nextSlot ? `${String(nextSlot).padStart(2, "0")}:00` : "明日 08:00";
 
-  const rankedTopics = [...topics].sort((a, b) =>
-    (num(b.score) - num(a.score)) || (num(a.rank) - num(b.rank))
-  );
-  const topicBars = rankedTopics.map((t, i) => `<div class="bar-row" data-goto-topic="${num(t.rank, i + 1)}">
+  const topicBars = topics.map((t, i) => `<div class="bar-row" data-goto-topic="${num(t.rank, i + 1)}">
       <div class="bar-rank">0${i + 1}</div>
       <div>
         <div class="bar-title">${esc(t.title || "")}</div>
@@ -643,9 +631,9 @@ function renderDashboard(host) {
       <div class="kpi"><b>${esc(meta.slot || "—")}</b><span>本期时点</span><small>${esc(meta.data_cutoff || "等待生成")}</small></div>
     </div>
 
-    ${rankedTopics.length ? `<div class="card dash-panel" style="margin-bottom:12px">
+    ${(issue?.brief || []).length ? `<div class="card dash-panel" style="margin-bottom:12px">
       <h3>本小时结论</h3>
-      <ol class="dash-brief">${rankedTopics.slice(0, 4).map((t) => `<li><b>${esc(t.title || "")}</b>${t.heat_note ? `<span class="mini">${esc(t.heat_note)}</span>` : ""}</li>`).join("")}</ol>
+      <ol class="dash-brief">${(issue.brief || []).map((b) => `<li>${esc(b)}</li>`).join("")}</ol>
     </div>` : ""}
 
     <div class="dash-2">
@@ -654,8 +642,7 @@ function renderDashboard(host) {
         ${topicBars || `<p class="mini">还没有成稿；先扫描，或等每天 08:10 自动写一篇。</p>`}
       </div>
       <div class="card dash-panel">
-        <h3>候选热点分布</h3>
-        <p class="mini" style="margin:-4px 0 8px">最近一次扫描自动生成，点击任意一条进入候选池。</p>
+        <h3>热点主题分布</h3>
         ${heatBars || `<p class="mini">暂无扫描数据。</p>`}
       </div>
     </div>
@@ -732,6 +719,7 @@ function renderCandidates(host) {
   host.innerHTML = `<div class="section-line">
       <h2>候选池</h2>
       <div class="hint">${esc(data.generated_at || "")} · ${num(stats.raw_items)} 条原始 / ${num(stats.scored_items)} 条过线 / ${clusters.length} 个集群 · <span id="selectedCount">已选 ${state.selectedCandidates.size} 条</span>
+        <button id="writeSelectedCandidates" class="write-btn" ${STATIC || !state.selectedCandidates.size ? "disabled" : ""}>写选中选题${state.selectedCandidates.size ? `（${state.selectedCandidates.size}）` : ""}</button>
         <a class="copy-btn" href="/api/brief" download="topic_brief.md">导出选题单</a>
       </div>
     </div>
