@@ -84,6 +84,8 @@ async function boot() {
       renderContent();
       return;
     }
+    const writeBtn = event.target.closest("[data-write-cluster]");
+    if (writeBtn) { submitWrite(Number(writeBtn.dataset.writeCluster), writeBtn); return; }
     const copy = event.target.closest("[data-copy]");
     if (copy) {
       navigator.clipboard.writeText(copy.getAttribute("data-copy"))
@@ -481,7 +483,7 @@ function renderCandidates(host) {
   }
   const stats = data.stats || {};
   const clusters = data.clusters || [];
-  const cards = clusters.map((cluster) => {
+  const cards = clusters.map((cluster, idx) => {
     const risk = (cluster.risk_hits || []).map((r) =>
       `<span class="risk-chip">${esc(r.term)}</span>`
     ).join("");
@@ -503,7 +505,10 @@ function renderCandidates(host) {
         <div class="cluster-heat">${num(cluster.heat)}<small>HEAT</small></div>
       </div>
       <ul class="cluster-list">${items}</ul>
-      <button class="copy-btn" data-copy="${esc(cluster.lead_title || cluster.title || "")}">复制标题</button>
+      <div class="cluster-actions">
+        <button class="copy-btn" data-copy="${esc(cluster.lead_title || cluster.title || "")}">复制标题</button>
+        <button class="write-btn" data-write-cluster="${idx}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : "写这篇文章"}</button>
+      </div>
     </div>`;
   }).join("");
 
@@ -629,6 +634,31 @@ function renderLinks() {
     md.style.display = "";
   } else {
     md.style.display = "none";
+  }
+}
+
+async function submitWrite(index, btn) {
+  if (STATIC) { toast("这是公网静态快照，请在本机 Dashboard 操作", true); return; }
+  const cluster = (state.candidates?.clusters || [])[index];
+  if (!cluster) return;
+  if (btn) { btn.disabled = true; btn.textContent = "提交中…"; }
+  try {
+    await api("/api/write", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: cluster.lead_title || cluster.title,
+        topic: cluster.topic_name,
+        heat: cluster.heat,
+        sources: cluster.sources,
+        items: (cluster.items || []).slice(0, 8),
+      }),
+    });
+    if (btn) btn.textContent = "已提交";
+    toast("已加入写作队列，下一轮生成");
+  } catch (err) {
+    if (btn) { btn.disabled = false; btn.textContent = "写这篇文章"; }
+    toast("提交失败：" + err.message, true);
   }
 }
 
