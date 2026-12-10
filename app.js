@@ -393,11 +393,11 @@ function renderHero() {
     host.innerHTML = `<div class="hero">
       <div class="hero-kicker">CHENWU FINANCE · HOURLY RADAR</div>
       <h1>还没有生成选题包</h1>
-      <p class="hero-summary">点击「立即扫描」抓取最近 6 小时的财经新闻；完整深度选题包会在 08:00 / 12:00 / 18:00 / 21:00 自动生成。</p>
+      <p class="hero-summary">每小时自动扫描候选；每天 08:10 自动写一篇，也可以手动点候选的「开始写作」。</p>
       <div class="hero-stats">
         <div class="hero-stat"><b>${state.issues.length}</b><span>历史期数</span></div>
         <div class="hero-stat"><b>每小时</b><span>自动扫描</span></div>
-        <div class="hero-stat"><b>4 次/天</b><span>完整选题包</span></div>
+        <div class="hero-stat"><b>每天 1 篇</b><span>自动写作</span></div>
       </div>
     </div>`;
     return;
@@ -450,7 +450,7 @@ function renderContent() {
     const head = `<div class="section-line"><h2>选题雷达</h2><span class="hint">本期 ${topics.length} 篇 · 固定上限 ${state.radarMax || 5} 篇</span></div>`;
     host.innerHTML = head + (topics.length
       ? topics.map((t, i) => topicCard(t, i)).join("")
-      : emptyState("还没有选题", "先扫描一次，或等待下一个整点的完整选题包。"));
+      : emptyState("还没有选题", "先点「立即扫描」，再在候选池选一篇「开始写作」；每天 08:10 也会自动写一篇。"));
   } else if (state.tab === "candidates") {
     renderCandidates(host);
   } else if (state.tab === "prompt") {
@@ -597,7 +597,7 @@ function renderDashboard(host) {
     <div class="dash-2">
       <div class="card dash-panel">
         <h3>本期选题梯队</h3>
-        ${topicBars || `<p class="mini">还没有完整选题包，先点击「立即扫描」看候选池。</p>`}
+        ${topicBars || `<p class="mini">还没有成稿；先扫描，或等每天 08:10 自动写一篇。</p>`}
       </div>
       <div class="card dash-panel">
         <h3>候选热点分布</h3>
@@ -876,7 +876,7 @@ function renderPrompt(host) {
 function renderReview(host) {
   const review = state.issue?.review;
   if (!review) {
-    host.innerHTML = emptyState("还没有审核报告", "完整选题包生成后，这里会显示敏感性、爆款可能性与发布检查。");
+    host.innerHTML = emptyState("还没有审核报告", "有文章后会显示敏感性、爆款可能性与发布检查。");
     return;
   }
   const overall = review.overall || {};
