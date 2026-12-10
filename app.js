@@ -707,7 +707,8 @@ async function submitWrite(index, btn) {
         items: (cluster.items || []).slice(0, 8),
       }),
     });
-    if (data.mode === "api") {
+    if (data.mode === "api" || data.mode === "existing") {
+      if (data.mode === "existing") toast("已有同题文章，正在打开…");
       if (btn) btn.textContent = "写作中…";
       pollWrite(data.id, btn, title, "开始写作");
     } else {
@@ -737,6 +738,7 @@ async function submitTopicWrite(rank, btn) {
         sources: (topic.sources || []).map((s) => s.name),
         items: (topic.sources || []).map((s) => ({ title: s.name, url: s.url })),
         notes: "rewrite existing topic",
+        force: true,
       }),
     });
     if (data.mode === "api") {
