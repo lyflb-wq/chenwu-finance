@@ -88,6 +88,13 @@ async function boot() {
     if (writeBtn) { submitWrite(Number(writeBtn.dataset.writeCluster), writeBtn); return; }
     const topicWrite = event.target.closest("[data-write-topic]");
     if (topicWrite) { submitTopicWrite(Number(topicWrite.dataset.writeTopic), topicWrite); return; }
+    const readWritten = event.target.closest("[data-read-written]");
+    if (readWritten) {
+      api(`/api/write/status?id=${encodeURIComponent(readWritten.dataset.readWritten)}`)
+        .then((d) => showArticle(d.title, d.article_md || ""))
+        .catch((err) => toast("读取失败：" + err.message, true));
+      return;
+    }
     const copy = event.target.closest("[data-copy]");
     if (copy) {
       navigator.clipboard.writeText(copy.getAttribute("data-copy"))
@@ -520,7 +527,39 @@ function renderCandidates(host) {
       <div class="hint">${esc(data.generated_at || "")} · ${num(stats.raw_items)} 条原始 / ${num(stats.scored_items)} 条过线 / ${clusters.length} 个集群
         <a class="copy-btn" href="/api/brief" download="topic_brief.md">导出选题单</a>
       </div>
-    </div>${cards || emptyState("候选为空", "本次扫描没有过线新闻，稍后再试。")}`;
+    </div>${cards || emptyState("候选为空", "本次扫描没有过线新闻，稍后再试。")}
+    <div class="written-block">
+      <div class="section-line"><h3>已写文章</h3><span class="hint">点击读全文</span></div>
+      <div id="writtenList" class="written-list"><span class="hint">加载中…</span></div>
+    </div>`;
+  loadWritten();
+}
+
+async function loadWritten() {
+  if (STATIC) {
+    const host = document.getElementById("writtenList");
+    if (host) host.innerHTML = '<span class="hint">公网快照不提供写作</span>';
+    return;
+  }
+  const host = document.getElementById("writtenList");
+  if (!host) return;
+  try {
+    const data = await api("/api/write/list");
+    const items = data.items || [];
+    if (!items.length) {
+      host.innerHTML = '<span class="hint">还没有写作记录。点上面的「开始写作」。</span>';
+      return;
+    }
+    host.innerHTML = items.map((it) => {
+      const status = it.status === "written" ? "已写完" : it.status === "writing" ? "写作中" : "失败";
+      return `<button class="written-item" data-read-written="${esc(it.id)}">
+        <span class="written-title">${esc(it.title)}</span>
+        <span class="written-meta">${status} · ${num(it.chars)} 字</span>
+      </button>`;
+    }).join("");
+  } catch (err) {
+    host.innerHTML = '<span class="hint">读取写作记录失败</span>';
+  }
 }
 
 function renderReview(host) {
@@ -657,8 +696,13 @@ async function submitWrite(index, btn) {
         items: (cluster.items || []).slice(0, 8),
       }),
     });
-    if (btn) btn.textContent = "已提交";
-    toast("已登记写作请求；当前需配置写作 API 才能立即生成");
+    if (data.mode === "api") {
+      if (btn) btn.textContent = "写作中…";
+      pollWrite(data.id, btn, cluster.lead_title || cluster.title, "开始写作");
+    } else {
+      if (btn) btn.textContent = "已登记";
+      toast(data.message || "已登记写作请求");
+    }
   } catch (err) {
     if (btn) { btn.disabled = false; btn.textContent = "写这篇文章"; }
     toast("提交失败：" + err.message, true);
@@ -683,12 +727,78 @@ async function submitTopicWrite(rank, btn) {
         notes: "rewrite existing topic",
       }),
     });
-    if (btn) btn.textContent = "已提交";
-    toast(data.message || "已提交写作请求");
+    if (data.mode === "api") {
+      if (btn) btn.textContent = "写作中…";
+      pollWrite(data.id, btn, topic.title, "重新写作");
+    } else {
+      if (btn) btn.textContent = "已登记";
+      toast(data.message || "已登记写作请求");
+    }
   } catch (err) {
     if (btn) { btn.disabled = false; btn.textContent = "重新写作"; }
     toast("提交失败：" + err.message, true);
   }
+}
+
+async function pollWrite(id, btn, title, idleLabel) {
+  const started = Date.now();
+  while (Date.now() - started < 8 * 60 * 1000) {
+    await new Promise((r) => setTimeout(r, 3000));
+    let data;
+    try {
+      data = await api(`/api/write/status?id=${encodeURIComponent(id)}`);
+    } catch (err) {
+      continue;
+    }
+    if (data.status === "written") {
+      if (btn) btn.textContent = "已写完";
+      showArticle(data.title || title, data.article_md || "");
+      return;
+    }
+    if (data.status === "error") {
+      if (btn) { btn.disabled = false; btn.textContent = idleLabel; }
+      toast("写作失败：" + (data.error || "未知错误"), true);
+      return;
+    }
+  }
+  if (btn) { btn.disabled = false; btn.textContent = idleLabel; }
+  toast("写作超时，请查看 output/write_queue 日志", true);
+}
+
+function showArticle(title, markdown) {
+  const modal = document.getElementById("articleModal");
+  if (!modal) return;
+  const titleEl = document.getElementById("articleModalTitle");
+  const body = document.getElementById("articleModalBody");
+  if (titleEl) titleEl.textContent = title || "";
+  if (body) {
+    body.innerHTML = "";
+    const blocks = (markdown || "").split(/\n{2,}/);
+    for (const raw of blocks) {
+      const text = raw.trim();
+      if (!text) continue;
+      const lines = text.split("\n");
+      const first = lines[0];
+      const hm = first.match(/^(#{1,3})\s+(.*)$/);
+      if (hm && lines.length === 1) {
+        const h = document.createElement("h3");
+        h.textContent = hm[2];
+        body.appendChild(h);
+      } else {
+        const p = document.createElement("p");
+        p.textContent = text;
+        body.appendChild(p);
+      }
+    }
+  }
+  modal.hidden = false;
+  document.body.classList.add("modal-open");
+}
+
+function hideArticle() {
+  const modal = document.getElementById("articleModal");
+  if (modal) modal.hidden = true;
+  document.body.classList.remove("modal-open");
 }
 
 /* ------------------------------------------------------------ actions */
@@ -733,3 +843,21 @@ async function refreshAll() {
   }
   toast("已刷新");
 }
+
+
+document.addEventListener("click", (event) => {
+  if (event.target.closest("#articleModalClose")) { hideArticle(); return; }
+  if (event.target.id === "articleModal") { hideArticle(); return; }
+  if (event.target.closest("#articleCopy")) {
+    const body = document.getElementById("articleModalBody");
+    if (!body) return;
+    const text = body.innerText || body.textContent || "";
+    navigator.clipboard?.writeText(text).then(
+      () => toast("正文已复制"),
+      () => toast("复制失败，请手动选择", true)
+    );
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") hideArticle();
+});
