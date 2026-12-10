@@ -1,5 +1,5 @@
 /* 辰午财经 · 选题雷达 前端 */
-const state = { issues: [], issue: null, candidates: null, tab: "dashboard", scanBusy: false, lastVersion: null, statusBusy: false };
+const state = { issues: [], issue: null, candidates: null, tab: "dashboard", scanBusy: false, lastVersion: null, statusBusy: false, writing: {} };
 const STATIC = window.__STATIC_DATA__ || null;
 
 const $ = (sel) => document.querySelector(sel);
@@ -500,6 +500,8 @@ function renderCandidates(host) {
     const items = (cluster.items || []).slice(0, 4).map((item) =>
       `<li>${esc(item.title)} <span style="color:#9ca3af">· ${esc(item.source)}</span></li>`
     ).join("");
+    const title = cluster.lead_title || cluster.title || "";
+    const writing = Boolean(state.writing[title]);
     return `<div class="card cluster">
       <div class="cluster-top">
         <div>
@@ -517,7 +519,7 @@ function renderCandidates(host) {
       <ul class="cluster-list">${items}</ul>
       <div class="cluster-actions">
         <button class="copy-btn" data-copy="${esc(cluster.lead_title || cluster.title || "")}">复制标题</button>
-        <button class="write-btn" data-write-cluster="${idx}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : "开始写作"}</button>
+        <button class="write-btn" data-write-cluster="${idx}" ${STATIC || writing ? "disabled" : ""}>${STATIC ? "本机可写" : (writing ? "写作中…" : "开始写作")}</button>
       </div>
     </div>`;
   }).join("");
@@ -683,6 +685,8 @@ async function submitWrite(index, btn) {
   if (STATIC) { toast("这是公网静态快照，请在本机 Dashboard 操作", true); return; }
   const cluster = (state.candidates?.clusters || [])[index];
   if (!cluster) return;
+  const title = cluster.lead_title || cluster.title || "";
+  state.writing[title] = true;
   if (btn) { btn.disabled = true; btn.textContent = "提交中…"; }
   try {
     const data = await api("/api/write", {
@@ -698,12 +702,13 @@ async function submitWrite(index, btn) {
     });
     if (data.mode === "api") {
       if (btn) btn.textContent = "写作中…";
-      pollWrite(data.id, btn, cluster.lead_title || cluster.title, "开始写作");
+      pollWrite(data.id, btn, title, "开始写作");
     } else {
       if (btn) btn.textContent = "已登记";
       toast(data.message || "已登记写作请求");
     }
   } catch (err) {
+    delete state.writing[title];
     if (btn) { btn.disabled = false; btn.textContent = "开始写作"; }
     toast("提交失败：" + err.message, true);
   }
@@ -751,16 +756,20 @@ async function pollWrite(id, btn, title, idleLabel) {
       continue;
     }
     if (data.status === "written") {
+      delete state.writing[title];
       if (btn) btn.textContent = "已写完";
       showArticle(data.title || title, data.article_md || "");
+      loadWritten();
       return;
     }
     if (data.status === "error") {
+      delete state.writing[title];
       if (btn) { btn.disabled = false; btn.textContent = idleLabel; }
       toast("写作失败：" + (data.error || "未知错误"), true);
       return;
     }
   }
+  delete state.writing[title];
   if (btn) { btn.disabled = false; btn.textContent = idleLabel; }
   toast("写作超时，请查看 output/write_queue 日志", true);
 }
