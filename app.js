@@ -123,6 +123,7 @@ async function boot() {
   await loadStatus();
   await loadIssues();
   await loadCandidates();
+  await loadWritten();
   if (state.issues.length) {
     await openIssue(state.issues[0].date, state.issues[0].slot);
   } else {
@@ -565,18 +566,26 @@ async function loadWritten() {
     if (host) host.innerHTML = '<span class="hint">公网快照不提供写作</span>';
     return;
   }
-  const host = document.getElementById("writtenList");
-  if (!host) return;
+  let items = [];
   try {
     const data = await api("/api/write/list");
-    const items = data.items || [];
-    if (!items.length) {
-      host.innerHTML = '<span class="hint">还没有写作记录。点上面的「开始写作」。</span>';
-      return;
-    }
+    items = data.items || [];
     state.writtenByTitle = {};
     for (const it of items) {
       if (it.status === "written") state.writtenByTitle[it.title] = it;
+    }
+  } catch (err) {
+    items = [];
+  }
+  const host = document.getElementById("writtenList");
+  if (!host) {
+    refreshCandidateButtons();
+    return;
+  }
+  try {
+    if (!items.length) {
+      host.innerHTML = '<span class="hint">还没有写作记录。点上面的「开始写作」。</span>';
+      return;
     }
     host.innerHTML = items.map((it) => {
       const status = it.status === "written" ? "已写完" : it.status === "writing" ? "写作中" : "失败";
