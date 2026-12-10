@@ -738,7 +738,6 @@ async function submitTopicWrite(rank, btn) {
         sources: (topic.sources || []).map((s) => s.name),
         items: (topic.sources || []).map((s) => ({ title: s.name, url: s.url })),
         notes: "rewrite existing topic",
-        force: true,
       }),
     });
     if (data.mode === "api") {
