@@ -251,6 +251,7 @@ async function boot() {
   await loadIssues();
   await loadCandidates();
   await loadVersions();
+  maybeCatchup();
   if (state.issues.length) {
     await openIssue(state.issues[0].date, state.issues[0].slot);
   } else {
@@ -705,6 +706,22 @@ function renderCandidates(host) {
       card.classList.add("focus-flash");
       setTimeout(() => card.classList.remove("focus-flash"), 1800);
     }
+  }
+}
+
+async function maybeCatchup() {
+  if (STATIC) return;
+  try {
+    if (sessionStorage.getItem("chenwu.catchup")) return;
+    sessionStorage.setItem("chenwu.catchup", "1");
+  } catch (err) {
+    return;
+  }
+  try {
+    const data = await api("/api/catchup", { method: "POST" });
+    if (data.started) toast("已检查：需要时会补扫描/补写稿");
+  } catch (err) {
+    // 静默失败，不影响手动扫描
   }
 }
 
