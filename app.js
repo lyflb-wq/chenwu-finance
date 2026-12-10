@@ -1,5 +1,5 @@
 /* 辰午财经 · 选题雷达 前端 */
-const state = { issues: [], issue: null, candidates: null, tab: "dashboard", scanBusy: false, lastVersion: null, statusBusy: false, writing: {} };
+const state = { issues: [], issue: null, candidates: null, tab: "dashboard", scanBusy: false, lastVersion: null, statusBusy: false, writing: {}, writtenByTitle: {} };
 const STATIC = window.__STATIC_DATA__ || null;
 
 const $ = (sel) => document.querySelector(sel);
@@ -299,6 +299,7 @@ function renderTabs() {
     { id: "dashboard", label: "总览", count: 0 },
     { id: "radar", label: "选题雷达", count: hasIssue ? (state.issue.topics || []).length : 0 },
     { id: "candidates", label: "候选池", count: state.candidates ? (state.candidates.clusters || []).length : 0 },
+    { id: "prompt", label: "写作提示词", count: 0 },
     { id: "review", label: "审核报告", count: 0 },
     { id: "images", label: "图片库", count: 0 },
   ];
@@ -323,6 +324,8 @@ function renderContent() {
       : emptyState("还没有选题", "先扫描一次，或等待下一个整点的完整选题包。");
   } else if (state.tab === "candidates") {
     renderCandidates(host);
+  } else if (state.tab === "prompt") {
+    renderPrompt(host);
   } else if (state.tab === "review") {
     renderReview(host);
   } else {
@@ -366,7 +369,7 @@ function topicCard(topic, index) {
           <span class="badge dark">爆款可能性 ${viral}</span>
         </div>
         <div class="topic-actions">
-          <button class="topic-write" data-write-topic="${num(topic.rank, index + 1)}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : "开始写作"}</button>
+          <button class="topic-write" data-write-topic="${num(topic.rank, index + 1)}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : (topic.article_url ? "重新写作" : "开始写作")}</button>
           ${topic.article_url ? `<a class="read-btn" href="${esc(topic.article_url)}" target="_blank" rel="noopener">查看文章</a>` : ""}
         </div>
       </div>
@@ -517,6 +520,8 @@ function renderCandidates(host) {
     ).join("");
     const title = cluster.lead_title || cluster.title || "";
     const writing = Boolean(state.writing[title]);
+    const written = state.writtenByTitle[title];
+    const label = STATIC ? "本机可写" : (writing ? "写作中…" : (written ? "重新写作" : "开始写作"));
     return `<div class="card cluster">
       <div class="cluster-top">
         <div>
@@ -534,7 +539,7 @@ function renderCandidates(host) {
       <ul class="cluster-list">${items}</ul>
       <div class="cluster-actions">
         <button class="copy-btn" data-copy="${esc(cluster.lead_title || cluster.title || "")}">复制标题</button>
-        <button class="write-btn" data-write-cluster="${idx}" ${STATIC || writing ? "disabled" : ""}>${STATIC ? "本机可写" : (writing ? "写作中…" : "开始写作")}</button>
+        <button class="write-btn" data-write-cluster="${idx}" data-write-title="${esc(title)}" ${STATIC || writing ? "disabled" : ""}>${label}</button>
       </div>
     </div>`;
   }).join("");
@@ -568,13 +573,17 @@ async function loadWritten() {
       host.innerHTML = '<span class="hint">还没有写作记录。点上面的「开始写作」。</span>';
       return;
     }
+    state.writtenByTitle = {};
+    for (const it of items) {
+      if (it.status === "written") state.writtenByTitle[it.title] = it;
+    }
     host.innerHTML = items.map((it) => {
       const status = it.status === "written" ? "已写完" : it.status === "writing" ? "写作中" : "失败";
       const disabled = it.status === "written" ? "" : "disabled";
       return `<div class="written-item">
         <div class="written-copy">
           <span class="written-title">${esc(it.title)}</span>
-          <span class="written-meta">${status} · ${num(it.chars)} 字</span>
+          <span class="written-meta">${status} · ${num(it.chars)} 字${it.prompt_sha256 ? ` · 提示词 ${esc(it.prompt_sha256)}` : ""}</span>
         </div>
         <div class="written-actions">
           <button class="read-btn" data-read-written="${esc(it.id)}" ${disabled}>查看文章</button>
@@ -582,9 +591,86 @@ async function loadWritten() {
         </div>
       </div>`;
     }).join("");
+    refreshCandidateButtons();
   } catch (err) {
     host.innerHTML = '<span class="hint">读取写作记录失败</span>';
   }
+}
+
+function refreshCandidateButtons() {
+  document.querySelectorAll("[data-write-cluster]").forEach((btn) => {
+    const title = btn.dataset.writeTitle || "";
+    if (!title) return;
+    if (state.writing[title]) {
+      btn.textContent = "写作中…";
+      btn.disabled = true;
+      return;
+    }
+    const written = state.writtenByTitle[title];
+    if (written) {
+      btn.textContent = "重新写作";
+      btn.disabled = false;
+      const actions = btn.parentElement;
+      if (actions && !actions.querySelector(`[data-read-written="${written.id}"]`)) {
+        const read = document.createElement("button");
+        read.className = "read-btn";
+        read.dataset.readWritten = written.id;
+        read.textContent = "查看文章";
+        btn.after(read);
+      }
+    }
+  });
+}
+
+function renderPrompt(host) {
+  if (STATIC) {
+    host.innerHTML = emptyState("公网快照不能修改提示词", "请在本机 Dashboard 打开「写作提示词」。");
+    return;
+  }
+  host.innerHTML = `<div class="section-line">
+      <h2>写作提示词</h2>
+      <span id="promptMeta" class="hint">加载中…</span>
+    </div>
+    <div class="card prompt-card">
+      <textarea id="promptText" class="prompt-editor" spellcheck="false" placeholder="正在读取 prompts/master_prompt.md…"></textarea>
+      <div class="prompt-actions">
+        <button id="promptSave" class="write-btn">保存提示词</button>
+        <button id="promptReload" class="copy-btn">重新载入</button>
+        <span id="promptStatus" class="hint"></span>
+      </div>
+      <p class="hint">每次点击「开始写作」都会读取这份文件作为 system prompt；保存后下一篇生效。保存前自动备份到 <code>prompts/master_prompt.md.bak</code>。</p>
+    </div>`;
+  const textarea = document.getElementById("promptText");
+  const meta = document.getElementById("promptMeta");
+  const status = document.getElementById("promptStatus");
+  const load = async () => {
+    try {
+      const data = await api("/api/prompt");
+      textarea.value = data.text || "";
+      meta.textContent = `${data.path} · ${data.chars} 字 · ${data.sha256} · ${data.mtime}`;
+    } catch (err) {
+      status.textContent = "读取失败：" + err.message;
+    }
+  };
+  const save = async () => {
+    status.textContent = "保存中…";
+    try {
+      const data = await api("/api/prompt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: textarea.value }),
+      });
+      meta.textContent = `prompts/master_prompt.md · ${data.chars} 字 · ${data.sha256}`;
+      status.textContent = "已保存，下一篇写作生效";
+      toast("提示词已保存");
+    } catch (err) {
+      status.textContent = "保存失败：" + err.message;
+      toast("保存失败", true);
+    }
+  };
+  document.getElementById("promptSave").onclick = save;
+  document.getElementById("promptReload").onclick = load;
+  load();
 }
 
 function renderReview(host) {
@@ -709,6 +795,7 @@ async function submitWrite(index, btn) {
   const cluster = (state.candidates?.clusters || [])[index];
   if (!cluster) return;
   const title = cluster.lead_title || cluster.title || "";
+  const rewrite = Boolean(state.writtenByTitle[title]);
   state.writing[title] = true;
   if (btn) { btn.disabled = true; btn.textContent = "提交中…"; }
   try {
@@ -721,6 +808,7 @@ async function submitWrite(index, btn) {
         heat: cluster.heat,
         sources: cluster.sources,
         items: (cluster.items || []).slice(0, 8),
+        force: rewrite,
       }),
     });
     if (data.mode === "api" || data.mode === "existing") {
@@ -733,7 +821,7 @@ async function submitWrite(index, btn) {
     }
   } catch (err) {
     delete state.writing[title];
-    if (btn) { btn.disabled = false; btn.textContent = "开始写作"; }
+    if (btn) { btn.disabled = false; btn.textContent = rewrite ? "重新写作" : "开始写作"; }
     toast("提交失败：" + err.message, true);
   }
 }
@@ -742,6 +830,7 @@ async function submitTopicWrite(rank, btn) {
   if (STATIC) { toast("这是公网静态快照，请在本机 Dashboard 操作", true); return; }
   const topic = (state.issue?.topics || []).find((t) => Number(t.rank) === rank);
   if (!topic) return;
+  const rewrite = Boolean(topic.article_url);
   if (btn) { btn.disabled = true; btn.textContent = "提交中…"; }
   try {
     const data = await api("/api/write", {
@@ -754,17 +843,18 @@ async function submitTopicWrite(rank, btn) {
         sources: (topic.sources || []).map((s) => s.name),
         items: (topic.sources || []).map((s) => ({ title: s.name, url: s.url })),
         notes: "rewrite existing topic",
+        force: Boolean(topic.article_url),
       }),
     });
-    if (data.mode === "api") {
+    if (data.mode === "api" || data.mode === "existing") {
       if (btn) btn.textContent = "写作中…";
-      pollWrite(data.id, btn, topic.title, "开始写作");
+      pollWrite(data.id, btn, topic.title, rewrite ? "重新写作" : "开始写作");
     } else {
       if (btn) btn.textContent = "已登记";
       toast(data.message || "已登记写作请求");
     }
   } catch (err) {
-    if (btn) { btn.disabled = false; btn.textContent = "开始写作"; }
+    if (btn) { btn.disabled = false; btn.textContent = rewrite ? "重新写作" : "开始写作"; }
     toast("提交失败：" + err.message, true);
   }
 }
@@ -781,9 +871,10 @@ async function pollWrite(id, btn, title, idleLabel) {
     }
     if (data.status === "written") {
       delete state.writing[title];
+      state.writtenByTitle[title] = { id, title, status: "written", chars: (data.article_md || "").length };
       if (btn) {
-        btn.textContent = "已写完";
-        btn.disabled = true;
+        btn.textContent = "重新写作";
+        btn.disabled = false;
         if (!document.querySelector(`[data-read-written="${id}"]`)) {
           const read = document.createElement("button");
           read.className = "read-btn";
