@@ -95,6 +95,15 @@ async function boot() {
       if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
+    if (event.target.closest("#writeNow")) {
+      const btn = event.target.closest("#writeNow");
+      btn.disabled = true;
+      btn.textContent = "写稿中…";
+      api("/api/write/now", { method: "POST" })
+        .then(() => toast("已启动手动写稿，完成后自动刷新"))
+        .catch((err) => { btn.disabled = false; btn.textContent = "立即写一篇"; toast("启动失败：" + err.message, true); });
+      return;
+    }
     const goto = event.target.closest("[data-goto-candidates]");
     if (goto) {
       state.focusCandidate = goto.dataset.candidateTitle || "";
@@ -691,6 +700,7 @@ function renderCandidates(host) {
   host.innerHTML = `<div class="section-line">
       <h2>候选池</h2>
       <div class="hint">${esc(data.generated_at || "")} · ${num(stats.raw_items)} 条原始 / ${num(stats.scored_items)} 条过线 / ${clusters.length} 个集群
+        <button id="writeNow" class="write-btn">立即写一篇</button>
         <a class="copy-btn" href="/api/brief" download="topic_brief.md">导出选题单</a>
       </div>
     </div>
