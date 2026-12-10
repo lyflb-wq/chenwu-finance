@@ -1,5 +1,5 @@
 /* 辰午财经 · 选题雷达 前端 */
-const state = { issues: [], issue: null, candidates: null, tab: "dashboard", scanBusy: false, lastVersion: null, statusBusy: false, writing: {}, writtenByTitle: {}, versionsByTitle: {}, radarMax: 5 };
+const state = { issues: [], issue: null, candidates: null, tab: "dashboard", scanBusy: false, lastVersion: null, statusBusy: false, writing: {}, writtenByTitle: {}, versionsByTitle: {}, versionKeyByNorm: {}, radarMax: 5 };
 const STATIC = window.__STATIC_DATA__ || null;
 
 const $ = (sel) => document.querySelector(sel);
@@ -13,6 +13,23 @@ function esc(value) {
 function num(value, fallback = 0) {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
+}
+
+function normTitle(value) {
+  return String(value == null ? "" : value)
+    .replace(/^[↺\s]+/, "")
+    .replace(/[“”"'·、，。！？：；\s]/g, "")
+    .trim();
+}
+
+function versionsFor(title) {
+  const key = state.versionKeyByNorm?.[normTitle(title)];
+  return key ? (state.versionsByTitle[key] || []) : (state.versionsByTitle[title] || []);
+}
+
+function writtenFor(title) {
+  const key = state.versionKeyByNorm?.[normTitle(title)];
+  return key ? state.writtenByTitle[key] : state.writtenByTitle[title];
 }
 
 function pct(value) {
@@ -602,10 +619,9 @@ function renderDashboard(host) {
 
       <div class="card dash-panel">
         <h3>自动任务</h3>
-        <div class="slots">${slotHtml}</div>
-        <div class="auto-line"><span>下一次完整包</span><b>${nextLabel}</b></div>
+        <div class="auto-line"><span>扫描</span><b>每小时 :05</b></div>
+        <div class="auto-line"><span>自动写作</span><b>每天 08:10（通过质量门才发布）</b></div>
         <div class="auto-line"><span>最近扫描</span><b>${esc((candidates?.generated_at || "").slice(11, 16) || "—")}</b></div>
-        <div class="auto-line"><span>扫描频率</span><b>每小时</b></div>
         <div class="auto-line"><span>夜间模式</span><b>23:00–07:00 只扫描</b></div>
       </div>
 
@@ -634,7 +650,7 @@ function renderCandidates(host) {
     ).join("");
     const title = cluster.lead_title || cluster.title || "";
     const writing = Boolean(state.writing[title]);
-    const written = state.writtenByTitle[title];
+    const written = writtenFor(title);
     const nextVersion = written ? (num(written.version, 1) + 1) : 1;
     const label = STATIC ? "本机可写" : (writing ? "写作中…" : (written ? `重新写作 · 第${nextVersion}版` : "开始写作 · 第1版"));
     return `<div class="card cluster">
@@ -697,7 +713,9 @@ async function loadVersions() {
     state.versionsByTitle = {};
   }
   state.writtenByTitle = {};
+  state.versionKeyByNorm = {};
   for (const [title, items] of Object.entries(state.versionsByTitle)) {
+    state.versionKeyByNorm[normTitle(title)] = title;
     const written = (items || []).filter((it) => it.status === "written");
     if (written.length) {
       written.sort((a, b) => (num(a.version, 0) - num(b.version, 0)) || String(a.written_at || "").localeCompare(String(b.written_at || "")));
@@ -711,7 +729,7 @@ async function loadVersions() {
 function renderVersionRows() {
   document.querySelectorAll("[data-version-row]").forEach((row) => {
     const title = row.dataset.versionRow || "";
-    const items = (state.versionsByTitle[title] || []).slice().sort((a, b) =>
+    const items = versionsFor(title).slice().sort((a, b) =>
       (num(a.version, 0) - num(b.version, 0)) || String(a.written_at || "").localeCompare(String(b.written_at || ""))
     );
     const list = row.querySelector(".version-list");
@@ -793,7 +811,7 @@ function refreshCandidateButtons() {
       btn.disabled = true;
       return;
     }
-    const written = state.writtenByTitle[title];
+    const written = writtenFor(title);
     if (written) {
       btn.textContent = `重新写作 · 第${num(written.version, 1) + 1}版`;
       btn.disabled = false;
@@ -974,7 +992,7 @@ async function submitWrite(index, btn) {
   const cluster = (state.candidates?.clusters || [])[index];
   if (!cluster) return;
   const title = cluster.lead_title || cluster.title || "";
-  const rewrite = Boolean(state.writtenByTitle[title]);
+  const rewrite = Boolean(writtenFor(title));
   state.writing[title] = true;
   if (btn) { btn.disabled = true; btn.textContent = "提交中…"; }
   try {
@@ -1010,7 +1028,7 @@ async function submitTopicWrite(rank, btn) {
   const topic = (state.issue?.topics || []).find((t) => Number(t.rank) === rank);
   if (!topic) return;
   const rewrite = Boolean(topic.article_url);
-  const writtenTopic = state.writtenByTitle[topic.title];
+  const writtenTopic = writtenFor(topic.title);
   const nextVersion = writtenTopic ? (num(writtenTopic.version, 1) + 1) : (topic.article_url ? 2 : 1);
   if (btn) { btn.disabled = true; btn.textContent = "提交中…"; }
   try {
