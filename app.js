@@ -86,6 +86,8 @@ async function boot() {
     }
     const writeBtn = event.target.closest("[data-write-cluster]");
     if (writeBtn) { submitWrite(Number(writeBtn.dataset.writeCluster), writeBtn); return; }
+    const topicWrite = event.target.closest("[data-write-topic]");
+    if (topicWrite) { submitTopicWrite(Number(topicWrite.dataset.writeTopic), topicWrite); return; }
     const copy = event.target.closest("[data-copy]");
     if (copy) {
       navigator.clipboard.writeText(copy.getAttribute("data-copy"))
@@ -344,6 +346,7 @@ function topicCard(topic, index) {
           <span class="badge dark">爆款可能性 ${viral}</span>
         </div>
         ${topic.article_url ? `<a class="article-link" href="${esc(topic.article_url)}" target="_blank" rel="noopener">打开文章页 ↗</a>` : ""}
+        <button class="topic-write" data-write-topic="${num(topic.rank, index + 1)}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : "重新写作"}</button>
       </div>
       <div class="score-ring" style="--p:${score}"><b>${num(topic.score)}</b><small>热度</small></div>
     </div>
@@ -507,7 +510,7 @@ function renderCandidates(host) {
       <ul class="cluster-list">${items}</ul>
       <div class="cluster-actions">
         <button class="copy-btn" data-copy="${esc(cluster.lead_title || cluster.title || "")}">复制标题</button>
-        <button class="write-btn" data-write-cluster="${idx}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : "写这篇文章"}</button>
+        <button class="write-btn" data-write-cluster="${idx}" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : "开始写作"}</button>
       </div>
     </div>`;
   }).join("");
@@ -655,9 +658,35 @@ async function submitWrite(index, btn) {
       }),
     });
     if (btn) btn.textContent = "已提交";
-    toast("已加入写作队列，下一轮生成");
+    toast("已登记写作请求；当前需配置写作 API 才能立即生成");
   } catch (err) {
     if (btn) { btn.disabled = false; btn.textContent = "写这篇文章"; }
+    toast("提交失败：" + err.message, true);
+  }
+}
+
+async function submitTopicWrite(rank, btn) {
+  if (STATIC) { toast("这是公网静态快照，请在本机 Dashboard 操作", true); return; }
+  const topic = (state.issue?.topics || []).find((t) => Number(t.rank) === rank);
+  if (!topic) return;
+  if (btn) { btn.disabled = true; btn.textContent = "提交中…"; }
+  try {
+    const data = await api("/api/write", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: topic.title,
+        topic: topic.kicker,
+        heat: topic.score,
+        sources: (topic.sources || []).map((s) => s.name),
+        items: (topic.sources || []).map((s) => ({ title: s.name, url: s.url })),
+        notes: "rewrite existing topic",
+      }),
+    });
+    if (btn) btn.textContent = "已提交";
+    toast(data.message || "已提交写作请求");
+  } catch (err) {
+    if (btn) { btn.disabled = false; btn.textContent = "重新写作"; }
     toast("提交失败：" + err.message, true);
   }
 }
