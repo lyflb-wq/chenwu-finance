@@ -368,3 +368,6 @@ tr:last-child td{border-bottom:none}
 .version-actions{display:flex;gap:6px;align-items:center;margin-left:auto;flex-wrap:wrap}
 .focus-flash{outline:2px solid var(--gold);outline-offset:3px;transition:outline-color .3s}
 .radar-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.candidate-check{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:var(--muted);cursor:pointer}
+.candidate-check input{accent-color:var(--gold)}
+.cluster-selected{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold) inset}

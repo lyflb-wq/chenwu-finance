@@ -1,5 +1,5 @@
 /* 辰午财经 · 选题雷达 前端 */
-const state = { issues: [], issue: null, candidates: null, tab: "dashboard", scanBusy: false, lastVersion: null, statusBusy: false, writing: {}, writtenByTitle: {}, versionsByTitle: {}, versionKeyByNorm: {}, radarMax: 5 };
+const state = { issues: [], issue: null, candidates: null, tab: "dashboard", scanBusy: false, lastVersion: null, statusBusy: false, writing: {}, writtenByTitle: {}, versionsByTitle: {}, versionKeyByNorm: {}, radarMax: 5, selectedCandidates: new Set() };
 const STATIC = window.__STATIC_DATA__ || null;
 
 const $ = (sel) => document.querySelector(sel);
@@ -93,6 +93,24 @@ async function boot() {
       renderContent();
       const el = document.getElementById(`topic-${gotoTopic.dataset.gotoTopic}`);
       if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    const selectCandidate = event.target.closest("[data-select-candidate]");
+    if (selectCandidate) {
+      const idx = Number(selectCandidate.dataset.selectCandidate);
+      const cluster = (state.candidates?.clusters || [])[idx];
+      if (cluster) {
+        const title = cluster.lead_title || cluster.title || "";
+        if (selectCandidate.checked) state.selectedCandidates.add(title);
+        else state.selectedCandidates.delete(title);
+        selectCandidate.closest(".cluster")?.classList.toggle("cluster-selected", selectCandidate.checked);
+        const count = document.getElementById("selectedCount");
+        if (count) count.textContent = `已选 ${state.selectedCandidates.size} 条`;
+      }
+      return;
+    }
+    if (event.target.closest("#radarWriteSelected")) {
+      writeSelected(event.target.closest("#radarWriteSelected"));
       return;
     }
     if (event.target.closest("#radarScan")) {
@@ -480,6 +498,7 @@ function renderContent() {
       <div class="hint radar-actions">
         <span>本期 ${topics.length} 篇 · 固定上限 ${state.radarMax || 5} 篇</span>
         <button id="radarScan" class="copy-btn" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可扫描" : "立即扫描"}</button>
+        <button id="radarWriteSelected" class="write-btn" ${STATIC || !state.selectedCandidates.size ? "disabled" : ""}>写选中选题${state.selectedCandidates.size ? `（${state.selectedCandidates.size}）` : ""}</button>
         <button id="radarWrite" class="write-btn" ${STATIC ? "disabled" : ""}>${STATIC ? "本机可写" : "手动写一篇"}</button>
       </div>
     </div>`;
@@ -687,11 +706,8 @@ function renderCandidates(host) {
       `<li>${esc(item.title)} <span style="color:#9ca3af">· ${esc(item.source)}</span></li>`
     ).join("");
     const title = cluster.lead_title || cluster.title || "";
-    const writing = Boolean(state.writing[title]);
-    const written = writtenFor(title);
-    const nextVersion = written ? (num(written.version, 1) + 1) : 1;
-    const label = STATIC ? "本机可写" : (writing ? "写作中…" : (written ? `重新写作 · 第${nextVersion}版` : "开始写作 · 第1版"));
-    return `<div class="card cluster">
+    const checked = state.selectedCandidates?.has(title);
+    return `<div class="card cluster${checked ? " cluster-selected" : ""}">
       <div class="cluster-top">
         <div>
           <div class="cluster-topic">${esc(cluster.topic_name || "")}</div>
@@ -707,23 +723,15 @@ function renderCandidates(host) {
       </div>
       <ul class="cluster-list">${items}</ul>
       <div class="cluster-actions">
+        <label class="candidate-check"><input type="checkbox" data-select-candidate="${idx}" ${checked ? "checked" : ""} ${STATIC ? "disabled" : ""}> 选入雷达</label>
         <button class="copy-btn" data-copy="${esc(cluster.lead_title || cluster.title || "")}">复制标题</button>
-        <button class="write-btn" data-write-cluster="${idx}" data-write-title="${esc(title)}" ${STATIC || writing ? "disabled" : ""}>${label}</button>
-      </div>
-      <div class="version-row" data-version-row="${esc(title)}" hidden>
-        <div class="version-list"><span class="hint">暂无已写版本</span></div>
-        <div class="version-actions">
-          <button class="read-btn" data-read-selected="1" disabled>查看文章</button>
-          <button class="publish-btn" data-publish-selected="1" disabled>发布到雷达</button>
-          <button class="delete-btn" data-delete-selected="1" disabled>删除</button>
-        </div>
       </div>
     </div>`;
   }).join("");
 
   host.innerHTML = `<div class="section-line">
       <h2>候选池</h2>
-      <div class="hint">${esc(data.generated_at || "")} · ${num(stats.raw_items)} 条原始 / ${num(stats.scored_items)} 条过线 / ${clusters.length} 个集群
+      <div class="hint">${esc(data.generated_at || "")} · ${num(stats.raw_items)} 条原始 / ${num(stats.scored_items)} 条过线 / ${clusters.length} 个集群 · <span id="selectedCount">已选 ${state.selectedCandidates.size} 条</span>
         <a class="copy-btn" href="/api/brief" download="topic_brief.md">导出选题单</a>
       </div>
     </div>
@@ -1102,7 +1110,7 @@ async function submitTopicWrite(rank, btn) {
     });
     if (data.mode === "api" || data.mode === "existing") {
       if (btn) btn.textContent = "写作中…";
-      pollWrite(data.id, btn, topic.title, rewrite ? `重新写作 · 第${nextVersion}版` : "开始写作 · 第1版");
+      pollWrite(data.id, btn, topic.title, rewrite ? `重新写作 · 第${nextVersion}版` : "开始写作 · 第1版", topic.article_url ? topic.title : null);
     } else {
       if (btn) btn.textContent = "已登记";
       toast(data.message || "已登记写作请求");
@@ -1113,7 +1121,63 @@ async function submitTopicWrite(rank, btn) {
   }
 }
 
-async function pollWrite(id, btn, title, idleLabel) {
+async function waitWrite(id, timeout = 8 * 60 * 1000) {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const data = await api(`/api/write/status?id=${encodeURIComponent(id)}`);
+    if (data.status === "written") return data;
+    if (data.status === "error") throw new Error(data.error || "写作失败");
+  }
+  throw new Error("写作超时");
+}
+
+async function writeSelected(btn) {
+  const title = [...state.selectedCandidates][0];
+  if (!title) return;
+  const cluster = (state.candidates?.clusters || []).find((c) =>
+    (c.lead_title || c.title || "") === title
+  );
+  if (!cluster) { toast("选中的候选已不在当前候选池，请重新勾选", true); return; }
+  if (btn) { btn.disabled = true; btn.textContent = "写稿中…"; }
+  try {
+    const resp = await api("/api/write", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title,
+        topic: cluster.topic_name,
+        heat: cluster.heat,
+        sources: cluster.sources,
+        items: (cluster.items || []).slice(0, 8),
+        force: true,
+        notes: "radar-selected",
+      }),
+    });
+    const result = await waitWrite(resp.id);
+    const existing = (state.issue?.topics || []).find((t) => t.title === title);
+    const body = { id: resp.id };
+    if (existing) body.replace_title = title;
+    const pub = await api("/api/topic/publish", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    state.selectedCandidates.delete(title);
+    await openIssue(pub.date, pub.slot);
+    state.tab = "radar";
+    renderTabs();
+    renderContent();
+    showArticle(result.title || title, result.article_md || "");
+    toast(existing ? "已替换雷达中的这篇" : "已写入选题雷达");
+  } catch (err) {
+    toast("写稿失败：" + err.message, true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "写选中选题"; }
+  }
+}
+
+async function pollWrite(id, btn, title, idleLabel, replaceTitle = null) {
   const started = Date.now();
   while (Date.now() - started < 8 * 60 * 1000) {
     await new Promise((r) => setTimeout(r, 3000));
@@ -1130,6 +1194,22 @@ async function pollWrite(id, btn, title, idleLabel) {
       if (btn) {
         btn.textContent = `重新写作 · 第${version + 1}版`;
         btn.disabled = false;
+      }
+      if (replaceTitle) {
+        try {
+          const pub = await api("/api/topic/publish", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id, replace_title: replaceTitle }),
+          });
+          await openIssue(pub.date, pub.slot);
+          state.tab = "radar";
+          renderTabs();
+          renderContent();
+          toast("已替换雷达中的这一篇");
+        } catch (err) {
+          toast("写完了，但替换雷达失败：" + err.message, true);
+        }
       }
       showArticle(data.title || title, data.article_md || "");
       loadVersions();
