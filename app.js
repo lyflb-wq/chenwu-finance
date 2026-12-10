@@ -1,0 +1,670 @@
+/* 辰午财经 · 选题雷达 前端 */
+const state = { issues: [], issue: null, candidates: null, tab: "dashboard", scanBusy: false, lastVersion: null, statusBusy: false };
+const STATIC = window.__STATIC_DATA__ || null;
+
+const $ = (sel) => document.querySelector(sel);
+
+function esc(value) {
+  return String(value == null ? "" : value).replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[ch]));
+}
+
+function num(value, fallback = 0) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function pct(value) {
+  return Math.max(0, Math.min(100, num(value)));
+}
+
+async function api(url, opts = {}) {
+  if (STATIC) {
+    if (url === "/api/status") return STATIC.status;
+    if (url === "/api/issues") return { items: STATIC.issues || [] };
+    if (url.startsWith("/api/issue")) return STATIC.issue;
+    if (url.startsWith("/api/candidates")) return STATIC.candidates || { clusters: [], stats: {} };
+    if (url === "/api/scan") throw new Error("这是公网静态快照，不能直接扫描；请在本机 Dashboard 操作");
+    throw new Error("静态模式不支持：" + url);
+  }
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+let toastTimer = null;
+function toast(message, isError = false) {
+  const el = $("#toast");
+  el.textContent = message;
+  el.className = "toast show" + (isError ? " error" : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = "toast"; }, 3200);
+}
+
+function badgeClass(level) {
+  if (String(level).includes("高")) return "red";
+  if (String(level).includes("中")) return "amber";
+  return "green";
+}
+
+function emptyState(title, text) {
+  return `<div class="empty"><h2>${esc(title)}</h2><p>${esc(text)}</p>
+    <button class="btn primary" data-action="scan">立即扫描</button></div>`;
+}
+
+/* ------------------------------------------------------------ boot */
+document.addEventListener("DOMContentLoaded", boot);
+
+async function boot() {
+  $("#scanBtn").addEventListener("click", scanNow);
+  $("#refreshBtn").addEventListener("click", refreshAll);
+  $("#content").addEventListener("click", (event) => {
+    if (event.target.closest('[data-action="scan"]')) { scanNow(); return; }
+    if (event.target.closest("a.read-link")) return;
+    const gotoTopic = event.target.closest("[data-goto-topic]");
+    if (gotoTopic) {
+      state.tab = "radar";
+      renderTabs();
+      renderContent();
+      const el = document.getElementById(`topic-${gotoTopic.dataset.gotoTopic}`);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (event.target.closest("[data-goto-candidates]")) {
+      state.tab = "candidates";
+      renderTabs();
+      renderContent();
+      return;
+    }
+    const copy = event.target.closest("[data-copy]");
+    if (copy) {
+      navigator.clipboard.writeText(copy.getAttribute("data-copy"))
+        .then(() => toast("标题已复制"))
+        .catch(() => toast("复制失败，请手动选择", true));
+    }
+  });
+  $("#issueList").addEventListener("click", (event) => {
+    const item = event.target.closest(".issue-item");
+    if (item) openIssue(item.dataset.date, item.dataset.slot);
+  });
+
+  await loadStatus();
+  await loadIssues();
+  await loadCandidates();
+  if (state.issues.length) {
+    await openIssue(state.issues[0].date, state.issues[0].slot);
+  } else {
+    state.tab = "dashboard";
+    render();
+  }
+  if (!STATIC) setInterval(() => { loadStatus(); }, 20000);
+}
+
+/* ------------------------------------------------------------ data */
+function setSyncStatus(text, busy = false) {
+  const el = $("#syncStatus");
+  if (!el) return;
+  el.textContent = text;
+  el.className = "sync-status" + (busy ? " busy" : "");
+}
+
+async function syncLatest() {
+  const tab = state.tab;
+  setSyncStatus("同步中…", true);
+  try {
+    await loadIssues();
+    await loadCandidates();
+    if (state.issues.length) {
+      const latest = state.issues[0];
+      state.issue = await api(`/api/issue?date=${encodeURIComponent(latest.date)}&slot=${encodeURIComponent(latest.slot)}`);
+      state.tab = tab;
+      renderIssueList();
+      render();
+      toast("已同步最新内容");
+    }
+  } catch (err) {
+    toast("同步失败：" + err.message, true);
+  } finally {
+    setSyncStatus("已同步", false);
+  }
+}
+
+async function loadStatus(skipSync = false) {
+  if (state.statusBusy) return;
+  state.statusBusy = true;
+  try {
+    const data = await api("/api/status");
+    if (STATIC) {
+      $("#autoStatus").textContent = "静态发布版 · 本机 Dashboard 可扫描";
+      setSyncStatus("静态快照", false);
+      const pub = $("#publicLink");
+      if (data.public_url) {
+        pub.href = data.public_url;
+        pub.style.display = "";
+      } else {
+        pub.style.display = "none";
+      }
+      return;
+    }
+    const version = data.version || "";
+    const first = state.lastVersion === null;
+    if (!first && !skipSync && version && version !== state.lastVersion && !state.scanBusy) {
+      await syncLatest();
+    }
+    state.lastVersion = version;
+    $("#autoStatus").textContent =
+      `${data.last_scan ? "最近扫描 " + data.last_scan : "尚未扫描"} · 共 ${data.issues} 期`;
+    const pub = $("#publicLink");
+    if (data.public_url) {
+      pub.href = data.public_url;
+      pub.style.display = "";
+    } else {
+      pub.style.display = "none";
+    }
+    setSyncStatus(`已同步 ${data.now ? data.now.slice(11, 16) : ""}`, false);
+  } catch (err) {
+    $("#autoStatus").textContent = "状态读取失败";
+    setSyncStatus("同步失败", false);
+  } finally {
+    state.statusBusy = false;
+  }
+}
+
+async function loadIssues() {
+  try {
+    const data = await api("/api/issues");
+    state.issues = data.items || [];
+    renderIssueList();
+  } catch (err) {
+    $("#issueList").innerHTML = `<div class="side-empty">读取失败：${esc(err.message)}</div>`;
+  }
+}
+
+function renderIssueList() {
+  const list = $("#issueList");
+  if (!state.issues.length) {
+    list.innerHTML = `<div class="side-empty">还没有选题包<br>点击右上角「立即扫描」</div>`;
+    return;
+  }
+  const current = state.issue?.meta;
+  list.innerHTML = state.issues.map((item) => {
+    const active = current && current.date === item.date && current.slot === item.slot ? " active" : "";
+    return `<button class="issue-item${active}" data-date="${esc(item.date)}" data-slot="${esc(item.slot)}">
+      <div class="issue-date">${esc(item.date)} ${esc(item.slot)}</div>
+      <div class="issue-title">${esc(item.headline)}</div>
+      <div class="issue-score">最高 <b>${num(item.top_score)}</b> · ${(item.topics || []).length} 条选题</div>
+    </button>`;
+  }).join("");
+}
+
+async function openIssue(date, slot) {
+  try {
+    state.issue = await api(`/api/issue?date=${encodeURIComponent(date)}&slot=${encodeURIComponent(slot)}`);
+    state.tab = "dashboard";
+    renderIssueList();
+    render();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function loadCandidates(date, slot) {
+  try {
+    const query = date && slot
+      ? `?date=${encodeURIComponent(date)}&slot=${encodeURIComponent(slot)}`
+      : "";
+    state.candidates = await api("/api/candidates" + query);
+  } catch (err) {
+    state.candidates = null;
+  }
+}
+
+/* ------------------------------------------------------------ render */
+function render() {
+  renderHero();
+  renderTabs();
+  renderContent();
+  renderLinks();
+}
+
+function renderHero() {
+  const host = $("#hero");
+  if (!state.issue) {
+    host.innerHTML = `<div class="hero">
+      <div class="hero-kicker">CHENWU FINANCE · HOURLY RADAR</div>
+      <h1>还没有生成选题包</h1>
+      <p class="hero-summary">点击「立即扫描」抓取最近 6 小时的财经新闻；完整深度选题包会在 08:00 / 12:00 / 18:00 / 21:00 自动生成。</p>
+      <div class="hero-stats">
+        <div class="hero-stat"><b>${state.issues.length}</b><span>历史期数</span></div>
+        <div class="hero-stat"><b>每小时</b><span>自动扫描</span></div>
+        <div class="hero-stat"><b>4 次/天</b><span>完整选题包</span></div>
+      </div>
+    </div>`;
+    return;
+  }
+  const meta = state.issue.meta || {};
+  const topics = state.issue.topics || [];
+  const top = topics.slice(0, 3).map((t) =>
+    `<span class="hero-badge">${esc(t.grade || "")} · ${num(t.score)} · ${esc(String(t.title || "").slice(0, 16))}</span>`
+  ).join("");
+  host.innerHTML = `<div class="hero">
+    <div class="hero-kicker">${esc(meta.date || "")} ${esc(meta.weekday || "")} ${esc(meta.slot || "")} · ${esc(meta.issue_no || "")}</div>
+    <h1>${esc(meta.headline || "")}</h1>
+    <p class="hero-summary">${esc(meta.summary || "")}</p>
+    <div class="hero-stats">
+      <div class="hero-stat"><b>${num(meta.top_score)}</b><span>最高爆款指数</span></div>
+      <div class="hero-stat"><b>${topics.length}</b><span>入选选题</span></div>
+      <div class="hero-stat"><b>${(state.issue.rejected || []).length}</b><span>筛除候选</span></div>
+      <div class="hero-stat"><b>${esc(meta.slot || "")}</b><span>扫描时点</span></div>
+    </div>
+    <div class="hero-tags">${top}</div>
+  </div>`;
+}
+
+function renderTabs() {
+  const hasIssue = !!state.issue;
+  const tabs = [
+    { id: "dashboard", label: "总览", count: 0 },
+    { id: "radar", label: "选题雷达", count: hasIssue ? (state.issue.topics || []).length : 0 },
+    { id: "candidates", label: "候选池", count: state.candidates ? (state.candidates.clusters || []).length : 0 },
+    { id: "review", label: "审核报告", count: 0 },
+    { id: "images", label: "图片库", count: 0 },
+  ];
+  $("#tabs").innerHTML = tabs.map((tab) =>
+    `<button class="tab${state.tab === tab.id ? " active" : ""}" data-tab="${tab.id}">
+      ${esc(tab.label)}${tab.count ? `<span class="tab-count">${tab.count}</span>` : ""}
+    </button>`
+  ).join("");
+  $("#tabs").querySelectorAll(".tab").forEach((btn) => {
+    btn.onclick = () => { state.tab = btn.dataset.tab; renderTabs(); renderContent(); };
+  });
+}
+
+function renderContent() {
+  const host = $("#content");
+  if (state.tab === "dashboard") {
+    renderDashboard(host);
+  } else if (state.tab === "radar") {
+    const topics = state.issue?.topics || [];
+    host.innerHTML = topics.length
+      ? topics.map((t, i) => topicCard(t, i)).join("")
+      : emptyState("还没有选题", "先扫描一次，或等待下一个整点的完整选题包。");
+  } else if (state.tab === "candidates") {
+    renderCandidates(host);
+  } else if (state.tab === "review") {
+    renderReview(host);
+  } else {
+    renderImages(host);
+  }
+}
+
+function topicCard(topic, index) {
+  const score = pct(topic.score);
+  const sensitivity = (topic.sensitivity || {}).level || "未评";
+  const viral = num((topic.viral || {}).score, score);
+  const media = state.issue.media_base || "";
+  const images = (topic.images || []).map((img) => `<figure>
+      <img src="${esc(media + img.path)}" alt="${esc(img.caption || "")}" loading="lazy">
+      <figcaption>${esc(img.caption || "")}<span>${esc(img.credit || "")} · ${esc(img.license || "")} · ${esc(img.status || "")}</span></figcaption>
+    </figure>`).join("");
+  const deep = (topic.deep || []).map((block) =>
+    `<h4>${esc(block.h || "")}</h4><p>${esc(block.p || "")}</p>`
+  ).join("");
+  const dataPoints = (topic.data_points || []).map((dp) =>
+    `<div class="data-chip"><span>${esc(dp.label || "")}</span><b>${esc(dp.value || "")}</b></div>`
+  ).join("");
+  const risks = (topic.risks || []).map((r) => `<li>${esc(r)}</li>`).join("");
+  const sources = (topic.sources || []).map((s) =>
+    `<a href="${esc(s.url || "#")}" target="_blank" rel="noopener">${esc(s.name || "")}</a>`
+  ).join("");
+  const titles = (topic.titles || []).map((t) => `<li>${esc(t)}</li>`).join("");
+  const sensNotes = ((topic.sensitivity || {}).notes || []).map((n) => `<li>${esc(n)}</li>`).join("");
+  const analysis = (topic.analysis || []).map((p) => `<p>${esc(p)}</p>`).join("");
+
+  return `<article class="card topic" id="topic-${num(topic.rank, index + 1)}">
+    <div class="topic-head">
+      <div class="rank">0${num(topic.rank, index + 1)}</div>
+      <div class="topic-title">
+        <div class="kicker">${esc(topic.kicker || "")}</div>
+        <h2>${esc(topic.title || "")}</h2>
+        <div class="badges">
+          <span class="badge gold">爆款指数 ${num(topic.score)}</span>
+          <span class="badge dark">评级 ${esc(topic.grade || "")}</span>
+          <span class="badge ${badgeClass(sensitivity)}">敏感性 ${esc(sensitivity)}</span>
+          <span class="badge dark">爆款可能性 ${viral}</span>
+        </div>
+        ${topic.article_url ? `<a class="article-link" href="${esc(topic.article_url)}" target="_blank" rel="noopener">打开文章页 ↗</a>` : ""}
+      </div>
+      <div class="score-ring" style="--p:${score}"><b>${num(topic.score)}</b><small>热度</small></div>
+    </div>
+    ${topic.heat_note ? `<p class="heat-note">${esc(topic.heat_note)}</p>` : ""}
+    ${topic.why_now ? `<div class="why"><b>为什么是现在</b>${esc(topic.why_now)}</div>` : ""}
+    ${topic.angle ? `<p class="angle"><b>选题角度：</b>${esc(topic.angle)}</p>` : ""}
+    ${titles ? `<h3 class="sub">标题候选</h3><ol class="titles">${titles}</ol>` : ""}
+    ${analysis ? `<h3 class="sub">热点评析</h3>${analysis}` : ""}
+    ${deep ? `<h3 class="sub">深度评论</h3><details class="fold" ${index === 0 ? "open" : ""}><summary>展开 ${esc(topic.title || "")}</summary><div class="deep">${deep}</div></details>` : ""}
+    ${dataPoints ? `<h3 class="sub">关键数据</h3><div class="data-grid">${dataPoints}</div>` : ""}
+    ${images ? `<h3 class="sub">封面与配图</h3><div class="images">${images}</div>` : ""}
+    ${risks ? `<div class="risk-box"><b>审核提示</b><ul>${risks}</ul></div>` : ""}
+    ${sensNotes ? `<details class="fold"><summary>敏感性与合规细项</summary><ul>${sensNotes}</ul></details>` : ""}
+    ${sources ? `<div class="sources"><b>信源</b>${sources}</div>` : ""}
+  </article>`;
+}
+
+function renderDashboard(host) {
+  const issue = state.issue;
+  const meta = issue?.meta || {};
+  const topics = issue?.topics || [];
+  const review = issue?.review || {};
+  const overall = review.overall || {};
+  const candidates = state.candidates;
+  const stats = candidates?.stats || {};
+  const clusters = (candidates?.clusters || []).slice(0, 6);
+  const maxHeat = clusters.length ? Math.max(...clusters.map((c) => num(c.heat))) : 1;
+  const topScore = num(meta.top_score, topics.length ? Math.max(...topics.map((t) => num(t.score))) : 0);
+  const rejected = (issue?.rejected || []).length;
+  const canPublish = (review.topics || []).filter((t) => String(t.verdict || "").startsWith("可发")).length;
+  const needFix = (review.topics || []).filter((t) => String(t.verdict || "").includes("修改")).length;
+  const media = issue?.media_base || "";
+  const allImages = topics.flatMap((t) => t.images || []);
+  const cover = allImages.find((im) => (im.path || "").includes("cover"));
+  const figs = allImages.filter((im) => !(im.path || "").includes("cover")).slice(0, 2);
+  const now = new Date();
+  const slots = [8, 12, 18, 21];
+  const nextSlot = slots.find((s) => s > now.getHours());
+  const nextLabel = nextSlot ? `${String(nextSlot).padStart(2, "0")}:00` : "明日 08:00";
+
+  const topicBars = topics.map((t, i) => `<div class="bar-row" data-goto-topic="${num(t.rank, i + 1)}">
+      <div class="bar-rank">0${i + 1}</div>
+      <div>
+        <div class="bar-title">${esc(t.title || "")}</div>
+        <div class="bar-track"><i style="width:${pct(t.score)}%"></i></div>
+        <div class="bar-sub">
+          <span class="badge ${badgeClass((t.sensitivity || {}).level)}">敏感性 ${esc((t.sensitivity || {}).level || "未评")}</span>
+          <span class="badge dark">${esc(t.grade || "")}</span>
+        </div>
+      </div>
+      <div class="bar-end">
+        <div class="bar-score">${num(t.score)}</div>
+        ${t.article_url ? `<a class="read-link" href="${esc(t.article_url)}" target="_blank" rel="noopener">读全文 →</a>` : ""}
+      </div>
+    </div>`).join("");
+
+  const heatBars = clusters.map((c, i) => `<div class="bar-row" data-goto-candidates="1">
+      <div class="bar-rank">0${i + 1}</div>
+      <div>
+        <div class="bar-title">${esc(c.lead_title || c.title || "")}</div>
+        <div class="bar-track blue"><i style="width:${Math.round((num(c.heat) / maxHeat) * 100)}%"></i></div>
+        <div class="bar-sub"><span class="bar-mini">${esc(c.topic_name || "")} · ${num(c.source_count)} 源 / ${num(c.item_count)} 条</span></div>
+      </div>
+      <div class="bar-score">${num(c.heat)}</div>
+    </div>`).join("");
+
+  const slotHtml = slots.map((s) => {
+    const isNext = nextSlot === s;
+    return `<div class="slot ${isNext ? "next" : ""}">${String(s).padStart(2, "0")}:00</div>`;
+  }).join("");
+
+  const coverHtml = [cover, ...figs].filter(Boolean).map((im) =>
+    `<a href="${esc(media + im.path)}" target="_blank" rel="noopener"><img src="${esc(media + im.path)}" alt="${esc(im.caption || "")}" loading="lazy"></a>`
+  ).join("");
+
+  host.innerHTML = `
+    <div class="dash-kpis">
+      <div class="kpi gold"><b>${topScore}</b><span>最高爆款指数</span><small>本期头条候选</small></div>
+      <div class="kpi"><b>${topics.length}</b><span>入选选题</span><small>${canPublish} 可发 / ${needFix} 待改</small></div>
+      <div class="kpi"><b>${rejected}</b><span>筛除候选</span><small>合规 / 相关性</small></div>
+      <div class="kpi green"><b>${num(stats.raw_items, 0)}</b><span>本轮扫描</span><small>${num(stats.clusters, 0)} 个集群</small></div>
+      <div class="kpi"><b>${esc(meta.slot || "—")}</b><span>本期时点</span><small>${esc(meta.data_cutoff || "等待生成")}</small></div>
+    </div>
+
+    ${(issue?.brief || []).length ? `<div class="card dash-panel" style="margin-bottom:12px">
+      <h3>本小时结论</h3>
+      <ol class="dash-brief">${(issue.brief || []).map((b) => `<li>${esc(b)}</li>`).join("")}</ol>
+    </div>` : ""}
+
+    <div class="dash-2">
+      <div class="card dash-panel">
+        <h3>本期选题梯队</h3>
+        ${topicBars || `<p class="mini">还没有完整选题包，先点击「立即扫描」看候选池。</p>`}
+      </div>
+      <div class="card dash-panel">
+        <h3>热点主题分布</h3>
+        ${heatBars || `<p class="mini">暂无扫描数据。</p>`}
+      </div>
+    </div>
+
+    <div class="dash-3">
+      <div class="card dash-panel">
+        <h3>审核结论</h3>
+        <div class="verdict-row">
+          <div class="verdict ${overall.verdict === "可发" ? "ok" : ""}">${esc(overall.verdict || "待生成")}</div>
+          <span class="mini">${canPublish} 可发 · ${needFix} 待改</span>
+        </div>
+        <div class="audit-chips">
+          ${(overall.publish_order || []).map((n) => `<span class="audit-chip">${esc(n)}</span>`).join("") || `<span class="audit-chip">—</span>`}
+        </div>
+        <div class="auto-line"><span>建议时间</span><b>${esc(overall.best_time || "—")}</b></div>
+        <div class="auto-line"><span>发布顺序</span><b>${esc((overall.publish_order || []).join(" → ") || "—")}</b></div>
+      </div>
+
+      <div class="card dash-panel">
+        <h3>自动任务</h3>
+        <div class="slots">${slotHtml}</div>
+        <div class="auto-line"><span>下一次完整包</span><b>${nextLabel}</b></div>
+        <div class="auto-line"><span>最近扫描</span><b>${esc((candidates?.generated_at || "").slice(11, 16) || "—")}</b></div>
+        <div class="auto-line"><span>扫描频率</span><b>每小时</b></div>
+        <div class="auto-line"><span>夜间模式</span><b>23:00–07:00 只扫描</b></div>
+      </div>
+
+      <div class="card dash-panel">
+        <h3>封面与配图</h3>
+        <div class="cover-strip">${coverHtml || `<p class="mini">暂无配图。</p>`}</div>
+        <p class="mini" style="margin-top:8px">全部自制 · 版权安全</p>
+      </div>
+    </div>`;
+}
+
+function renderCandidates(host) {
+  const data = state.candidates;
+  if (!data) {
+    host.innerHTML = emptyState("还没有候选数据", "点击「立即扫描」抓取最近 6 小时的财经新闻。");
+    return;
+  }
+  const stats = data.stats || {};
+  const clusters = data.clusters || [];
+  const cards = clusters.map((cluster) => {
+    const risk = (cluster.risk_hits || []).map((r) =>
+      `<span class="risk-chip">${esc(r.term)}</span>`
+    ).join("");
+    const items = (cluster.items || []).slice(0, 4).map((item) =>
+      `<li>${esc(item.title)} <span style="color:#9ca3af">· ${esc(item.source)}</span></li>`
+    ).join("");
+    return `<div class="card cluster">
+      <div class="cluster-top">
+        <div>
+          <div class="cluster-topic">${esc(cluster.topic_name || "")}</div>
+          <div class="cluster-title">${esc(cluster.lead_title || cluster.title || "")}</div>
+          <div class="cluster-meta">
+            <span>${num(cluster.source_count)} 个来源</span>
+            <span>${num(cluster.item_count)} 条报道</span>
+            <span>${esc((cluster.latest || "").slice(5, 16).replace("T", " "))}</span>
+            ${risk}
+          </div>
+        </div>
+        <div class="cluster-heat">${num(cluster.heat)}<small>HEAT</small></div>
+      </div>
+      <ul class="cluster-list">${items}</ul>
+      <button class="copy-btn" data-copy="${esc(cluster.lead_title || cluster.title || "")}">复制标题</button>
+    </div>`;
+  }).join("");
+
+  host.innerHTML = `<div class="section-line">
+      <h2>候选池</h2>
+      <div class="hint">${esc(data.generated_at || "")} · ${num(stats.raw_items)} 条原始 / ${num(stats.scored_items)} 条过线 / ${clusters.length} 个集群
+        <a class="copy-btn" href="/api/brief" download="topic_brief.md">导出选题单</a>
+      </div>
+    </div>${cards || emptyState("候选为空", "本次扫描没有过线新闻，稍后再试。")}`;
+}
+
+function renderReview(host) {
+  const review = state.issue?.review;
+  if (!review) {
+    host.innerHTML = emptyState("还没有审核报告", "完整选题包生成后，这里会显示敏感性、爆款可能性与发布检查。");
+    return;
+  }
+  const overall = review.overall || {};
+  const topics = (review.topics || []).map((t) => `<tr>
+      <td>${esc(t.rank)}</td>
+      <td>${esc(t.title)}</td>
+      <td><span class="badge ${badgeClass(t.sensitivity)}">${esc(t.sensitivity)}</span></td>
+      <td>${num(t.viral)}</td>
+      <td>${esc(t.verdict)}</td>
+      <td>${esc((t.must_fix || []).join("；"))}</td>
+    </tr>`).join("");
+  const facts = (review.fact_checks || []).map((c) => `<tr>
+      <td>${esc(c.item)}</td><td>${esc(c.source)}</td><td>${esc(c.status)}</td>
+    </tr>`).join("");
+  const images = (review.image_audit || []).map((im) => `<tr>
+      <td>${esc(im.file)}</td><td>${esc(im.size)}</td><td>${esc(im.source)}</td>
+      <td>${esc(im.license)}</td><td>${esc(im.risk)}</td>
+      <td><span class="badge ${im.status === "可用" ? "green" : "amber"}">${esc(im.status)}</span></td>
+    </tr>`).join("");
+  const redLines = (review.red_lines || []).map((r) => `<li>${esc(r)}</li>`).join("");
+  const checklist = (review.checklist || []).map((c) => `<li>${esc(c)}</li>`).join("");
+  const notes = (overall.notes || []).map((n) => `<li>${esc(n)}</li>`).join("");
+
+  host.innerHTML = `<div class="card">
+    <div class="review-top">
+      <div class="verdict ${overall.verdict === "可发" ? "ok" : ""}">${esc(overall.verdict || "待定")}</div>
+      <div class="review-meta">
+        <p>建议发布顺序：<b>${esc((overall.publish_order || []).join(" → "))}</b></p>
+        <p>建议发布时间：<b>${esc(overall.best_time || "")}</b></p>
+      </div>
+    </div>
+    ${notes ? `<ul class="review-notes">${notes}</ul>` : ""}
+    <h3 class="sub">逐条结论</h3><div class="table-wrap"><table>
+      <thead><tr><th>#</th><th>选题</th><th>敏感性</th><th>爆款分</th><th>结论</th><th>必改项</th></tr></thead>
+      <tbody>${topics}</tbody></table></div>
+    <h3 class="sub">事实核查</h3><div class="table-wrap"><table>
+      <thead><tr><th>核查项</th><th>来源</th><th>状态</th></tr></thead><tbody>${facts}</tbody></table></div>
+    <h3 class="sub">图片审核</h3><div class="table-wrap"><table>
+      <thead><tr><th>文件/候选</th><th>尺寸</th><th>来源</th><th>版权</th><th>风险</th><th>状态</th></tr></thead>
+      <tbody>${images}</tbody></table></div>
+    ${redLines ? `<div class="risk-box red"><b>红线清单</b><ul>${redLines}</ul></div>` : ""}
+    <h3 class="sub">发布前检查</h3><ul class="checklist">${checklist}</ul>
+  </div>`;
+}
+
+function renderImages(host) {
+  const topics = state.issue?.topics || [];
+  const seen = new Set();
+  const figures = [];
+  topics.forEach((topic) => {
+    (topic.images || []).forEach((img) => {
+      if (seen.has(img.path)) return;
+      seen.add(img.path);
+      figures.push(`<figure>
+        <img src="${esc((state.issue.media_base || "") + img.path)}" alt="${esc(img.caption || "")}" loading="lazy">
+        <figcaption>${esc(img.caption || "")}<span>${esc(img.credit || "")} · ${esc(img.license || "")} · ${esc(img.status || "")}</span></figcaption>
+      </figure>`);
+    });
+  });
+  const search = state.issue?.image_search;
+  const rows = search ? (search.results || []).map((r) => `<tr>
+      <td>${esc(r.query)}</td><td>${esc(r.domain)}</td>
+      <td><span class="badge ${badgeClass(r.risk)}">${esc(r.risk)}</span></td>
+      <td>${esc(r.recommend)}</td>
+      <td><a href="${esc(r.page_url || r.image_url || "#")}" target="_blank" rel="noopener">查看</a></td>
+    </tr>`).join("") : "";
+  const summary = search ? search.summary || {} : {};
+  host.innerHTML = `<div class="card">
+      <h2 style="font-family:'Songti SC',serif;margin:0 0 6px">本期图片</h2>
+      <p class="angle">封面与数据图由辰午财经自制，可直接使用；新闻图片默认“需授权”，本期未采用。</p>
+      <div class="images">${figures.join("")}</div>
+    </div>
+    ${search ? `<div class="card">
+      <h3 class="sub" style="margin-top:0">图片检索记录</h3>
+      <p class="angle">共 ${num(summary.total)} 张候选：低风险 ${num(summary.low_risk)} / 中风险 ${num(summary.medium_risk)} / 高风险 ${num(summary.high_risk)}。</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>检索词</th><th>来源域名</th><th>风险</th><th>建议</th><th></th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+    </div>` : ""}`;
+}
+
+function renderLinks() {
+  const paths = state.issue?.paths || {};
+  const dash = $("#dashLink");
+  const brief = $("#briefLink");
+  const report = $("#reportLink");
+  const md = $("#mdLink");
+  if (paths.dashboard) {
+    dash.href = paths.dashboard;
+    dash.style.display = "";
+  } else {
+    dash.style.display = "none";
+  }
+  if (paths.topic_brief) {
+    brief.href = paths.topic_brief;
+    brief.style.display = "";
+  } else {
+    brief.style.display = "none";
+  }
+  if (paths.report_html) {
+    report.href = paths.report_html;
+    report.style.display = "";
+  } else {
+    report.style.display = "none";
+  }
+  if (paths.report_md) {
+    md.href = paths.report_md;
+    md.style.display = "";
+  } else {
+    md.style.display = "none";
+  }
+}
+
+/* ------------------------------------------------------------ actions */
+async function scanNow() {
+  if (state.scanBusy) return;
+  state.scanBusy = true;
+  const btn = $("#scanBtn");
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "扫描中…";
+  try {
+    const data = await api("/api/scan", { method: "POST" });
+    const stats = data.stats || {};
+    toast(`扫描完成：${num(stats.raw_items)} 条原始 / ${num(stats.clusters)} 个集群`);
+    await loadCandidates();
+    state.tab = "candidates";
+    renderTabs();
+    renderContent();
+    await loadStatus();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    state.scanBusy = false;
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
+async function refreshAll() {
+  const current = state.issue?.meta;
+  await loadStatus(true);
+  await loadIssues();
+  if (current) {
+    try {
+      state.issue = await api(`/api/issue?date=${encodeURIComponent(current.date)}&slot=${encodeURIComponent(current.slot)}`);
+      render();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  } else if (state.issues.length) {
+    await openIssue(state.issues[0].date, state.issues[0].slot);
+  }
+  toast("已刷新");
+}
