@@ -432,7 +432,7 @@ function renderHero() {
   const meta = state.issue.meta || {};
   const topics = state.issue.topics || [];
   const scanAt = (state.candidates?.generated_at || "").slice(11, 16);
-  const top = topics.slice(0, 3).map((t) =>
+  const top = topics.slice().sort((a, b) => num(b.score) - num(a.score)).slice(0, 3).map((t) =>
     `<span class="hero-badge">${esc(t.grade || "")} · ${num(t.score)} · ${esc(String(t.title || "").slice(0, 16))}</span>`
   ).join("");
   host.innerHTML = `<div class="hero">
@@ -573,7 +573,9 @@ function renderDashboard(host) {
   const nextSlot = slots.find((s) => s > now.getHours());
   const nextLabel = nextSlot ? `${String(nextSlot).padStart(2, "0")}:00` : "明日 08:00";
 
-  const topicBars = topics.map((t, i) => `<div class="bar-row" data-goto-topic="${num(t.rank, i + 1)}">
+  // 梯队按爆款指数从高到低排；rank 是编辑位次，只用于跳转与文章对应，不当作排序依据
+  const ladder = topics.slice().sort((a, b) => num(b.score) - num(a.score));
+  const topicBars = ladder.map((t, i) => `<div class="bar-row" data-goto-topic="${num(t.rank, i + 1)}">
       <div class="bar-rank">0${i + 1}</div>
       <div>
         <div class="bar-title">${esc(t.title || "")}</div>
